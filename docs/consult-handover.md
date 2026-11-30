@@ -1,6 +1,8 @@
 # 명동점 상담봇 — 넘김 문서(2026-11-30)
 
 상담 = 손님에게 맞는 명동점 상품을 **추천**하고, 시술을 **설명**하고, **가격**을 안내하는 채팅이다.
+레포 위치 · 명동점 데이터 · 매핑 방법 · 띄우는 법 · 호출 레퍼런스(HTTP 경로 · SSE · 장부 · LLM 호출)는 **인수인계서** [`consult-bot-guide.md`](https://github.com/kknaks/kknaks_profile/blob/main/para/projects/company/procedure-hub/consult-bot-guide.md) 에 있다.
+
 이 판(phub-consult-upgrade)은 앞 판(주제 구조 · 앱이 목록을 고름)을 걷어 내고 「상담사가 대화 문맥으로 알아듣고 답한다」 꼴로 다시 세웠다.
 
 ## 1. 한 턴
