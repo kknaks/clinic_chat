@@ -8,7 +8,6 @@ from pathlib import Path
 
 from clinic_chat.consult import kos_block as kb
 from clinic_chat.consult import kos_map as km
-from clinic_chat.consult import topics as tp
 from clinic_chat.consult.prompt import load
 from clinic_chat.consult.render import Render
 from clinic_chat.consult.turn import fig_re
@@ -41,7 +40,6 @@ def build(**kw):
         course=[],
         figs=[],
         sent=fresh(),
-        items_max=30,
     )
     base.update(kw)
     return kb.build(kos(), KOS, **base)
@@ -52,18 +50,20 @@ def lines_of(text, label):
 
 
 def test_prompt_kos_section():
-    assert KOS["block_header"] and "{code}" in KOS["fig_marker"] and len(KOS["rules"]) == 27  # SPEC-012 R17 ~ R21 · 고침 2 R22 ~ R24 · 고침 3 R25
-    assert any(r.startswith("R11.") for r in KOS["rules"]) and load(PROMPT).version == "0.6.0-draft"
+    assert KOS["block_header"] and "{code}" in KOS["fig_marker"] and len(KOS["rules"]) == 23  # WP-5 — R11 · R23 지움(24 → 22) · WP-7 — R21 지움 · R26 · R27 더함
+    assert not any(r.startswith(("R11.", "R23.")) for r in KOS["rules"]) and load(PROMPT).version == "0.6.0-draft"
+    assert not any(w in r for r in KOS["rules"] for w in ("topic_change", "price_ask", "asked_kinds", "주제 셈", "주제 부위"))
     r10 = [r for r in KOS["rules"] if r.startswith("R10.")][0]
     assert "장바구니" in r10 and "재시술 간격" in r10  # S-2 — R10 나눔
-    assert any("같이 받아도" in r and "talk" in r for r in load(PROMPT).pick["rules"])  # S-2 pick 규칙
+    assert not any("같이 받아도" in r and "talk" in r for r in load(PROMPT).pick["rules"])  # SPEC-013 §2-1 — 옛 규칙 16 지움
 
 
-def test_lc2_lc3_item_lines_and_overflow():
-    text, meta = build(items=["ZZ-BTX-A", "ZZ-BTX-B", "ZZ-LIFT"], items_max=2)
+def test_lc2_lc3_item_lines_all_candidates():
+    text, meta = build(items=["ZZ-BTX-A", "ZZ-BTX-B", "ZZ-LIFT"])
     items = lines_of(text, KOS["labels"]["items"])
-    assert [x["code"] for x in items] == ["ZZ-BTX-A", "ZZ-BTX-B"] and meta["codes"] == ["ZZ-BTX-A", "ZZ-BTX-B"]
-    a, b = items
+    all3 = ["ZZ-BTX-A", "ZZ-BTX-B", "ZZ-LIFT"]
+    assert [x["code"] for x in items] == all3 and meta["codes"] == all3  # WP-8 — 후보 전부(앞 n 자름 0)
+    a, b = items[:2]
     assert (
         a["name"] == "가짜 턱 보톡스 A"
         and a["status"] == "매핑됨"
@@ -76,28 +76,31 @@ def test_lc2_lc3_item_lines_and_overflow():
     assert (
         grp["covers"] == ["가짜 턱 보톡스 A", "가짜 리프팅"] and a["options"][0]["price_amount"] == 1000
     )  # 가격 = JSON 값
-    assert f"{KOS['overflow']} 1" in text and meta["overflow"] == 1  # LC1 그 밖 n
+    assert "overflow" not in meta and "overflow" not in KOS
 
 
-def test_lc7_conditions_line_topic_blocked_country_ask():
-    dec = tp.Decision([{"id": "t2", "conditions": {}, "items": []}], "t2", {"change": True, "by": "marker"})
+def test_lc7_conditions_line_memo_zero_question_ask():
+    """WP-5 — 조건 줄 = 메모 칸 · 지금 목록 · 0 · 축 · 이번 물음(`question`) · 주제 칸(topic · prev_topics · topic_change) 없음."""
     ir = {
         "codes": ["ZZ-BTX-A"],
-        "conditions": {"concern": [{"table": "concern", "code": "C", "name": "기미"}], "country": "KR"},
-        "turn_conditions": {"concern": [{"code": "C"}]},
-        "blocked": {"slot": "product"},
+        "conditions": {"procedure": [{"table": "procedure", "code": "P", "name": "보톡스"}],
+                       "site": [{"table": "site", "code": "S", "name": "턱"}]},
         "country_dropped": 3,
+        "excluded": 2,
     }
-    cond = kb.cond_view(
-        dec, ir, {"axis": "site", "options": [{"name": "턱"}]}, [{"id": "t1", "conds": ["필러"], "n": 6}]
-    )
-    assert cond["topic_change"] == {"to": "t2", "by": "marker", "conditions": ["기미", "KR"]}  # R11
-    assert cond["blocked"] == {"slot": "product"} and cond["country_dropped"] == 3  # R8 · R7
-    assert cond["ask"] == {"axis": "site", "options": ["턱"]} and cond["changed"] == ["concern"]  # R9
-    assert cond["prev_topics"] == [{"id": "t1", "conds": ["필러"], "n": 6}] and cond["country"] == "KR"
-    assert cond["list_n"] == 1 and cond["list_codes"] == ["ZZ-BTX-A"]  # LC5 로 줄을 안 보내도 지금 목록은 앎
+    cond = kb.cond_view(ir, {"axis": "site", "options": [{"name": "턱"}]},
+                        zero={"values": [{"table": "procedure", "code": "P", "name": "보톡스"}], "held": True},
+                        question="가격이 얼마야")
+    for gone in ("topic", "prev_topics", "topic_change", "country", "asked_kinds", "price_ask"):
+        assert gone not in cond
+    assert cond["country_dropped"] == 3 and cond["excluded"] == 2
+    assert cond["zero"] == {"values": ["보톡스"], "held": True}  # R13
+    assert cond["ask"] == {"axis": "site", "options": ["턱"]}  # R9
+    assert cond["question"] == "가격이 얼마야"  # R25 — 1차 `ask.question` 그대로
+    assert cond["slots"] == {"procedure": ["보톡스"], "site": ["턱"]} and cond["conditions"]["procedure"][0]["code"] == "P"
+    assert cond["list_n"] == 1 and cond["list_codes"] == ["ZZ-BTX-A"]
     text, _ = build(cond=cond)
-    assert lines_of(text, KOS["labels"]["conditions"])[0]["topic_change"]["by"] == "marker"
+    assert lines_of(text, KOS["labels"]["conditions"])[0]["question"] == "가격이 얼마야"
 
 
 def test_lc8_cart_and_rec_lines():
@@ -237,12 +240,14 @@ def hub_with_modal():
 
 
 def understand(targets, kinds=(), kind="new") -> str:
+    """SPEC-013 §1-2 꼴 — 주제 t1 = 앞 턴 값 그대로(`targets` 가 비면 앞 시술 ZPRC-001) · talk 면 subjects 0."""
+    vals = [f"{t}:{c}" for t, c in targets] or ["procedure:ZPRC-001"]
     raw = json.dumps(
         {
-            "targets": [{"table": t, "code": c, "sure": True} for t, c in targets],
-            "kind": kind,
-            "sites": [],
-            "withdraw": [],
+            "topics": [{"id": "t1", "site": [], "concern": [], "effect": [], "procedure": vals, "product": [],
+                        "country": None, "exclude": []}],
+            "current": "t1",
+            "subjects": [] if kind == "talk" else vals,
             "kinds": list(kinds),
             "out": False,
         },
@@ -289,19 +294,8 @@ def test_turn_block_pairs_figure_ledger(tmp_path, fake_cli):
         assert 'src="/img/mechanism/MEC-001.svg"' in page  # 다시 읽기에도 그림
         row2, _, _ = r.turn("가짜보톡스시술 또")
         assert row2["llm"]["kos_block"]["pairs"] == [] and "ZZ-BTX-A" not in row2["llm"]["kos_block"]["codes"]  # LC5
-        (fake_cli[1] / "understand.json").write_text(
-            understand([], kinds=["combo"], kind="talk"), encoding="utf-8"
-        )
-        row3, _, _ = r.turn("같이 받아도 돼요?")  # S-2 — 대상 0 · 장바구니 쌍 줄 다시(SPEC-012 — 1차 kinds combo 로 판정 · 낱말 아님)
-        assert row3["llm"]["kos_block"]["pairs"] == ["ZPRC-001|ZPRC-010"] and row3["llm"]["kos_block"]["force_cart"]
-        assert row3["consult"]["topic"]["move"] == "same" and not (row3.get("items") or {}).get("blocked")
-        # 검수 P2-2 — 같은 낱말 말이라도 1차 kinds 가 비면(같이 받기 물음 아님) 짝 줄을 다시 싣지 않는다 · kinds combo 면 다시
-        (fake_cli[1] / "understand.json").write_text(understand([], kinds=[], kind="talk"), encoding="utf-8")
-        row4, _, _ = r.turn("같이 받아도 돼요?")
-        assert row4["llm"]["kos_block"]["pairs"] == [] and not row4["llm"]["kos_block"]["force_cart"]
-        (fake_cli[1] / "understand.json").write_text(understand([], kinds=["same_day"], kind="talk"), encoding="utf-8")
-        row5, _, _ = r.turn("오늘 같이 받을 수 있어?")
-        assert row5["llm"]["kos_block"]["pairs"] == ["ZPRC-001|ZPRC-010"] and row5["llm"]["kos_block"]["force_cart"]
+        # WP-5 — 1차 kinds 를 지웠다: 같이 받기 표지(kinds combo)로 쌍 줄을 다시 싣던 LC5 예외 없음(force_cart 늘 거짓)
+        assert not row2["llm"]["kos_block"]["force_cart"]
         # P1-1 (가) — 가격 숫자 0 범위 = `cart` · `rec` · `items` · `consult` 칸(프롬프트 보관본은 블록 사본이라 가격이 듦)
         for rr in r.rows():
             for k in ("items", "consult"):

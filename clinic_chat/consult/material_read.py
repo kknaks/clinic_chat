@@ -44,7 +44,7 @@ def safety_always(k, entries) -> None:
 
 
 def entries_of(acc, site_codes: list[str], el) -> list[Entry]:
-    """QM1 — 대상 = 검증 뒤 `targets`(`sure` 무관) + 이번 턴 부위(거르개 입구 — BR1)."""
+    """QM1 · WP-5 — 대상 = 앱이 지은 `targets`(1차 `ask.about` · 비면 메모 시술 · 제품) + 메모 부위(거르개 입구 — BR1)."""
     out: list[Entry] = []
     seen: set[str] = set()
     for t in acc.targets:
@@ -116,8 +116,7 @@ async def _build_walk(d, acc, site_codes: list[str], el) -> Walk:
                 f.scope_gap = True
         else:
             f.coverage, f.build = await coverage_of_nodes(d.hub, [e.node for e in f.entries])
-            fk = (getattr(acc, "fetch", None) or {}).get("kinds") or []  # SPEC-011 JC2 — 1차 `fetch.kinds`
-            k = kp.decide(f.entries, acc.kinds, f.coverage, fetch_kinds=fk)
+            k = kp.decide(f.entries, acc.kinds, f.coverage, fetch_kinds=[])  # WP-5 — 1차 kinds · fetch 없음 = 기본 묶음
             safety_always(k, f.entries)  # SPEC-012 HK1 — 상담 경로만(걷기 `_decide_kinds` 와 같은 결정은 그대로 두고 덧붙임)
             f.kinds, f.required, f.offered, f.by = k.kinds, k.required, k.offered, k.by
             f.ranges, f.attr_start, f.applicable_kinds, f.kinds_by = k.ranges, k.attr_start, k.applicable, k.kinds_by

@@ -4,6 +4,7 @@
 
 - 키 · 원장 · 실버 · 골드 데이터 · 실험 기록은 이 레포에 커밋하지 않는다. 값은 `.env`(git 제외)에만 둔다 — `.env.example` 참고.
 - 환자 정보를 질문에 넣지 않는다.
+- **명동점 상담봇 지금 구조 · 측정 · 한계는 [`docs/consult-handover.md`](docs/consult-handover.md)** 가 정본이다(아래 0.2 ~ 0.4 절은 앞 판 기록).
 
 ## 실행 안내(e2e)
 
@@ -101,7 +102,6 @@
 | 손잡이(env) | 기본 | 뜻 |
 |---|---|---|
 | `CHAT_TURN_KIND` | `on` | `off` = 가르지 않는다(모든 턴 `new` · 걷기는 0.2 와 같은 호출 순서) |
-| `CHAT_TALK_MAX` | `3` | 잇단 `talk` 한도 — 넘으면 다음 턴은 가르지 않고 `new` |
 | `CHAT_ALT_MAX` | `3` | 없다고 말한 뒤 잇는 다른 계열 수(`close.by` = `alt`) |
 | `CHAT_VOICE_CHECK` | `on` | 금지 낱말 검사(`voice_check[]` — 장부 `consult.voice` 에 기록만 · 답은 안 고침) |
 | `CHAT_DEBUG_PANEL` | `off` | 상담 객체 패널(개발용 — 턴마다 장부 `consult.after` · `diff` · `blanks` · `ask` · `turn_kind` · `close` 값 그대로) |

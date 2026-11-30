@@ -40,7 +40,7 @@ PAREN_TAIL = re.compile(r"\(.*\)$")
 class Plan:
     """2차가 실제로 쓰는 값(장부 `consult.fetch` — LG2)."""
 
-    about: str = "targets"
+    about: str = "subjects"  # SPEC-013 §2-3 — 값 이름만(뜻 같음)
     kinds: list[str] = field(default_factory=list)
     layers: str = "sub"
     scope: str = "branch"
@@ -51,7 +51,7 @@ class Plan:
     @classmethod
     def of(cls, fetch: dict | None) -> Plan:
         f = fetch or {}
-        return cls(about=f.get("about") or "targets", kinds=list(f.get("kinds") or []), layers=f.get("layers") or "sub",
+        return cls(about=f.get("about") or "subjects", kinds=list(f.get("kinds") or []), layers=f.get("layers") or "sub",
                    scope=f.get("scope") or "branch", lineup=f.get("lineup") or "none",
                    source=f.get("from") or "default", fixed=list(f.get("fixed") or []))
 

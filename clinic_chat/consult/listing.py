@@ -171,15 +171,15 @@ def state_list(obj: dict, focus_reads, names: dict[str, str], bundles: list[dict
     procs_of: dict[str, list[dict]] = {}
     for p in obj["procedures"]:
         procs_of.setdefault(p["via"]["subject"], []).append({"code": p["code"], "name": p["name"]})
-    interest = [{"table": x["table"], "code": x["code"], "name": x.get("name") or "", "state": x["state"],
+    interest = [{"table": x["table"], "code": x["code"], "name": x.get("name") or "",
                  "procedures": procs_of.get(f"{x['table']}:{x['code']}", [])}
-                for x in obj["subjects"] if x["state"] != "withdrawn"]
+                for x in obj["subjects"]]  # SPEC-013 — 주제 보기(급 없음)
     lst = build_list(focus_reads, names, codes=True) if focus_reads else None
     concerns = (lst or {}).get("concerns") or []
     want = obj.get("focus")
     concerns = [c for c in concerns if c["concern_code"] == want] or concerns[:1]
     interest_procs = {p["code"] for p in obj["procedures"]}
-    interest_mods = {x["code"] for x in obj["subjects"] if x["table"] == "modality" and x["state"] in ("said", "confirmed")}
+    interest_mods = {x["code"] for x in obj["subjects"] if x["table"] == "modality"}
     syn_procs, syn_mods = syn_marks
     for c in concerns:
         for m in [*c["modalities"], *(c.get("descended") or [])]:
@@ -211,7 +211,7 @@ def view_codes(obj: dict) -> dict[str, str]:
     """0.3 FD7 · W-1 — 누를 수 있는 고민 코드 → 이름: 객체 축 고민 + 그 하위 고민(`concern_sites[]` 에 하위로 실린 코드)."""
     from clinic_chat.consult.sites import viewable_subs
 
-    out = {x["code"]: x.get("name") or "" for x in obj.get("concerns") or [] if x.get("state") in ("said", "confirmed")}
+    out = {x["code"]: x.get("name") or "" for x in obj.get("concerns") or []}
     for k, v in viewable_subs(obj).items():
         out.setdefault(k, v)
     return out

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +14,7 @@ from clinic_chat.consult.render import TEMPLATES, Render
 from clinic_chat.walk.calls import Call
 from clinic_chat.walk.verified import site_match_by
 from tests.fake_hub import row
-from tests.state_fixture import CC, Run, cc_group, jev, state_hub
+from tests.state_fixture import Run, cc_group
 from tests.v04_fixture import out, set_map
 
 # 0.4(검수 C-3) — 켠 턴의 입구 = 가짜 이해 출력(이번 말 낱말 → 출력 · 기대값은 그대로 — QS5 · CP5)
@@ -139,29 +138,6 @@ def test_s6_t15_off_list_unchanged_shape():
     out = Render().list(lst)
     assert 'data-slot="list-section-unreached"' in out and "가짜메뉴이름" in out  # 끈 상태 = 0.1 그대로
 
-
-def test_s6_t15_turn_ledger_hidden_and_fragment(tmp_path, fake_cli):
-    hub = state_hub()
-    base = hub.routes["concern_candidates"]
-
-    def cc(p):
-        b = base(p)
-        if p.get("concern_code") == "ZZC-1":
-            b["unreached"] = UNREACHED
-            b["descended"] = [desc("ZZM-3", "가짜계열셋", [("ZZP-3", "가짜시술셋", False)], ["GIN-99901"])]
-        return b
-    hub.routes["concern_candidates"] = cc
-    r = _run(tmp_path, fake_cli, hub=hub, noul=jev(kinds={"indication": 0.9}))
-    try:
-        row1, kinds, body = r.turn("가짜고민 시술")
-        c = row1["list"]["concerns"][0]
-        assert c["hidden"]["names"] == ["가짜메뉴이름"] and c["descended"][0]["modality_level"] is True
-        frag = body.split("event: list\n", 1)[1].split("\n\n", 1)[0]
-        assert "가짜메뉴이름" not in frag and "가짜계열셋 계열 시술" in frag
-    finally:
-        r.close()
-
-
 # ───── S6-T16 요약 줄 ─────
 
 def test_s6_t16_summary_lines_without_reach():
@@ -241,35 +217,6 @@ def test_sp_t4_walk_material_site_match_only_on_marked_rows():
     p = _four("prefer", [True, False, False, False])
     rows = [g["rows"][0] for g in p["groups"]]
     assert [bool(site_match_by(r)) for r in rows] == [True, False, False, False]  # 걷기 재료 표지 = 표지 행에만
-
-
-def test_sp_turn_site_view_and_ledger(tmp_path, fake_cli):
-    hub = state_hub()
-    base = hub.routes["concern_candidates"]
-
-    def cc(p):
-        b = base(p)
-        if p.get("site"):
-            b["site_applied"] = "prefer"
-            b["counts"]["site_prefer"] = {"rows": 0, "groups": 0}
-            for g in b["groups"]:
-                g["n_site_prefer"] = 0
-                for x in g["rows"]:
-                    x["site_prefer"] = False
-        return b
-    hub.routes["concern_candidates"] = cc
-    r = _run(tmp_path, fake_cli, hub=hub, noul=jev(kinds={"indication": 0.9}))
-    try:
-        row1, _, _ = r.turn("가짜부위 에 가짜고민 시술")
-        c = row1["list"]["concerns"][0]
-        assert c["site"] == {"applied": "prefer", "prefer_rows": 0, "prefer_groups": 0, "name": "가짜부위"}
-        j = json.loads(row1["llm_user_message"].split("\n")[1])
-        assert j["site"] == {"name": "가짜부위", "applied": "prefer", "prefer_n": 0}  # SP-5 · B-7
-        assert not any("site_mode" in (q.get("request") or {}) for q in row1["consult"]["queries"])  # SP-1
-    finally:
-        r.close()
-    assert CC["ZZC-1"]  # 고정 시나리오를 고치지 않았다
-
 
 def test_s6_t23_list_v3_template_no_hangul():
     body = re.sub(r"(?s)\{#.*?#\}", "", (TEMPLATES / "partials" / "list_v3.html").read_text(encoding="utf-8"))

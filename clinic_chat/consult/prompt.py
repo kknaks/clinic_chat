@@ -31,15 +31,15 @@ STATE_AFTER = "screen"
 JEV_STATE_KEYS = ("retract",)
 V3_SECTION_IDS = ("role", "voice", "facts", "owner", "hidden", "turn", "state", "empty", "close", "synergy", "safety",
                   "material", "tail")  # 0.3 `system_v3` 절 순서(SPEC-006 §3-2)
-TURN_KIND_KEYS = ("new", "talk", "follow")  # 0.3 `jev_state.turn_kind`(TK7)
+TURN_KIND_KEYS = ("new", "talk")  # 0.3 `jev_state.turn_kind`(TK7) · SPEC-013 §3-5 — follow 지움
 KIND_LABEL_KEYS = ("overview", "mechanism", "indication", "outcome", "lineup", "adverse", "recovery", "contraindication",
                    "avoid", "combo", "same_day", "order_interval", "package", "offer")  # SPEC-001 §5-8 의 14
 V3_HEADER_KEYS = ("close", "prev")
-PICK_HEADER_KEYS = ("history", "object", "utterance")  # 0.4 `pick.headers`(SPEC-008 §7 — 시안 글자)
-PICK_HEADER_EXTRA = ("answer", "list", "picked", "options", "obj_targets", "obj_guess", "obj_withdrawn", "user")  # WORK-017 B-4
+PICK_HEADER_KEYS = ("history", "utterance")  # 0.4 `pick.headers` · SPEC-013 §1-1 — 「# 지금 객체」 지움
+PICK_HEADER_EXTRA = ("answer", "list", "options", "user")  # WORK-017 B-4 · WP-5 — picked(이번 답 대상) 지움
 PICK_MARK_KEYS = ("failed", "same_list", "none")
-# 0.5 TP13 · r7 P2-B — 주제 블록 머리(선택 키 · `_pick` 필수 검사 밖 — 없으면 머리 없이 블록만)
-PICK_HEADER_OPTIONAL = ("topics", "topic_current", "topic_prev")
+# 선택 키(`_pick` 필수 검사 밖 — 없으면 머리 없이 블록만) · WP-5 — 주제 머리 지움 · 메모 머리 · 칸 이름
+PICK_HEADER_OPTIONAL = ("memo", "memo_slots", "names", "pressed", "shown", "cart")  # WP-7 — 화면 · 장바구니
 
 
 class PromptError(ValueError):
@@ -64,7 +64,7 @@ class ConsultPrompt:
     kind_labels: dict[str, str] = field(default_factory=dict)  # 0.3 정보 종류 → 손님 말 이름
     voice_check: tuple[str, ...] = ()  # 0.3 금지 낱말 정규식(VO10)
     pick: dict | None = None  # 0.4 이해 호출 절(SPEC-008 §7 적재기 계약 — 한 칸이라도 없거나 비면 None)
-    kos: dict | None = None  # 0.5 `kos` 절(SPEC-010 §7-3 — rules[] · block_header · overflow · fig_marker · labels{}) · 없으면 None
+    kos: dict | None = None  # 0.5 `kos` 절(SPEC-010 §7-3 — rules[] · block_header · fig_marker · labels{}) · 없으면 None
 
     @property
     def draft(self) -> bool:
@@ -72,9 +72,9 @@ class ConsultPrompt:
 
     @property
     def state_ready(self) -> bool:
-        """켠 대화(rev 4)를 시작할 수 있나(SPEC-008 §7 적재기 계약) — `system_text_v3` · `pick` · `turn_headers.consult` ·
+        """켠 대화(rev 4)를 시작할 수 있나(SPEC-008 §7 적재기 계약) — `system_text_v3` · `pick` ·
         `kind_labels` 14 · `voice_check` · V3 머리 둘. `jev_state.retract` · `jev_front.target_option` · `turn_kind` 는 보지 않는다."""
-        return bool(self.system_text_v3 and self.pick and self.turn_headers.get("consult")
+        return bool(self.system_text_v3 and self.pick  # SPEC-013 §3-5 — `turn_headers.consult` 지움
                     and all(self.kind_labels.get(k) for k in KIND_LABEL_KEYS) and self.voice_check
                     and all(self.turn_headers.get(k) for k in V3_HEADER_KEYS))
 
@@ -112,11 +112,11 @@ def _kos(d: dict) -> dict | None:
     rules, lb = k.get("rules"), k.get("labels")
     if not isinstance(rules, list) or not rules or not all(ok(x) for x in rules):
         return None
-    if not all(ok(k.get(x)) for x in ("block_header", "overflow", "fig_marker")) or "{code}" not in k["fig_marker"]:
+    if not all(ok(k.get(x)) for x in ("block_header", "fig_marker")) or "{code}" not in k["fig_marker"]:
         return None
     if not isinstance(lb, dict) or not all(ok(lb.get(x)) for x in KOS_LABELS):
         return None
-    return {"rules": list(rules), "block_header": k["block_header"], "overflow": k["overflow"],
+    return {"rules": list(rules), "block_header": k["block_header"],
             "fig_marker": k["fig_marker"], "labels": dict(lb)}
 
 

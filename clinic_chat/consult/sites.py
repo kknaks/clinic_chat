@@ -98,7 +98,7 @@ def site_pairs(obj: dict) -> list[dict]:
 
 def viewable_subs(obj: dict) -> dict[str, str]:
     """0.3 W-1 — 누를 수 있는 하위 고민(`concern_sites[]` 에 객체 고민의 하위로 실린 고민 코드 → 이름은 아직 모름이면 "")."""
-    axis = {x["code"] for x in obj.get("concerns") or [] if x.get("state") in ("said", "confirmed")}
+    axis = {x["code"] for x in obj.get("concerns") or []}
     out: dict[str, str] = {}
     for x in obj.get("concern_sites") or []:
         if x.get("asked") in axis and x.get("concern_code") and x["concern_code"] != x.get("asked") \

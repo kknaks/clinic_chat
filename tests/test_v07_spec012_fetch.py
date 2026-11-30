@@ -89,14 +89,6 @@ def test_hk1_safety_always_when_target_present():
     safety_always(kc, c)
     assert kc.kinds == before  # 대상이 고민뿐이면 그대로
 
-
-def test_kos_block_together_uses_understand_kinds_not_words():
-    from clinic_chat.consult import kos_block as kb
-
-    assert kb.TOGETHER_KINDS == frozenset({"combo", "same_day"})
-    assert SimpleNamespace(kinds=["combo"]).kinds[0] in kb.TOGETHER_KINDS
-
-
 def test_hf2_case_site_from_mapping_first_and_hub_calls_counted():
     """검수 P2-5 — 명동점 케이스는 매핑 `hub.case_codes` → 매핑 부위(허브 GET 0) · 매핑 밖 케이스만 허브 profile GET(수를 셈)."""
     import asyncio
@@ -116,7 +108,7 @@ def test_hf2_case_site_from_mapping_first_and_hub_calls_counted():
         sites={"SITE-076": {"name": "사각턱"}, "SITE-105": {"name": "종아리"}},
     )
     lines = [{"layer": {"holder": {"holder_table": "procedure_case", "holder_code": c}}} for c in ("CAS-009", "CAS-020")]
-    me = SimpleNamespace(ctx=SimpleNamespace(kos=kos), dec=None, _cur_topic=lambda: {"conditions": {"site": [{"code": "SITE-072"}]}},
+    me = SimpleNamespace(ctx=SimpleNamespace(kos=kos), _site_codes=lambda: ["SITE-072"],
                          el=SimpleNamespace(gold_hash="test-gold-p25"), d=SimpleNamespace(hub=Hub()),
                          case_sites={}, case_site_calls=0, case_site_mapped=0)
     turn_mod._CASE_SITE.pop(("test-gold-p25", "CAS-020"), None)

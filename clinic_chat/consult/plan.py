@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from clinic_chat.consult import state as st
+from clinic_chat.consult import memo as st  # WP-5 — 메모 보기 함수
 from clinic_chat.consult.sites import from_response
 from clinic_chat.walk.breadth import BreadthError, Read, read_calls
 from clinic_chat.walk.breadth import Ledger as VisitLedger
@@ -262,13 +262,14 @@ def derive(obj: dict, memo: dict, plan: Plan | None = None, extra: list[Read] | 
         for code, name, gid in picks:
             if code and code not in seen:
                 seen.add(code)
-                procs.append({"table": "procedure", "code": code, "name": name, "state": s["state"],
+                procs.append({"table": "procedure", "code": code, "name": name,
                               "source": {"how": "derived"}, "via": {"subject": st.node(s), "scope_gid": gid}})
     obj["procedures"] = procs
     cs: list[dict] = []
     f = obj.get("focus")
     seen: set[tuple[str, str, str]] = set()  # 0.4 DT1 — (물은 고민, 고민, 부위): 고민마다 자기 응답의 `match` 를 남긴다
-    for c in st.axis_items(obj, "concerns"):  # 0.3 FD1 — said · confirmed 고민 전부(guess · 거둔 것 빼고)
+    # SPEC-013 §3-3 — `concern_sites` 는 모든 주제의 고민으로 짓는다(점은 대화 누적 — D9) · 없으면 지금 주제 고민
+    for c in obj.get("all_concerns") or st.axis_items(obj, "concerns"):
         if c["code"] == f and plan is not None:
             reads = plan.lists
         else:

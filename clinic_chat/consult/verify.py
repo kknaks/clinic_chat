@@ -1,30 +1,28 @@
-"""③ 앱 검증(SPEC-008 §2-3 VF1 ~ VF12 · WORK-017 WP-3) — 검증 뒤 값(`Accepted`)이 그 턴의 유일한 입구다(VF12).
+"""③ 1차 출력 받기(WP-5 — 1차 = 상담사 · 메모 = 상품 · 시술 · 부위 · 고민 네 칸 이름 · WP-8 고민 칸 = 고민 · 효과).
 
-차례: VF1 읽기 → 턴 종류(VF6 셋 밖 · VF7 첫 턴 `follow` · VF11 잇단 `talk`) → VF2 목록에 없음 · 꼴 틀림 → VF3 같은 것 한 번 →
-VF4 같은 이름(계열 > 시술 > 제품) 접기(VF5 고민 ↔ 부위는 안 접음) → VF6 `talk` 의 대상 버림 · `follow` + `[]` 앞 대상 →
-VF8 ⓐ ⓑ 부위 거르개 받침 → VF9 거둠 → VF10 정보 종류 · bool 칸.
-턴 종류를 먼저 정한다 — VF11 이 `talk` 를 `new` 로 읽은 턴은 대상을 버리지 않는다(뒤에서 버리면 되살릴 길이 없다).
+1차는 이번 말까지 반영한 **상담 메모 전체**(이름) · 이번 말이 묻는 것(`ask`) · `out` 을 낸다. 앱은 뜻을 해석하지 않고 데이터만 본다:
+D1 JSON 받기(끝 완결 객체 · 재호출은 `understand.call_parsed`) → 이름 풀이(gold 목록 이름 · 별칭 → 코드 · 같은 이름은 넓은 것 하나
+(D3 넓히기 재사용) · 없으면 명동점 이름(D6 이름 일치) · 그래도 없으면 풀지 못한 이름으로 기록) → 말만 턴(메모가 같고 · `ask` 빔 ·
+`out` false → `talk`).
 """
 
 from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 
-from clinic_chat.consult import turn_kind as tk
+from clinic_chat.consult import memo as mm
 from clinic_chat.consult.entry_list import TABLES, EntryList
-from clinic_chat.walk.kinds import KIND_CODES
 
-KINDS = ("new", "follow", "talk")
-MOVES = ("continue", "new", "return", "widen", "undo")  # 0.5 TP13 · 11-23 넓히기 · 바로잡기
-COUNTRIES = ("KR", "\uc218\uc785")  # 0.5 CD6 — 「KR」 · 「수입」
-WIDE = ("modality", "procedure", "product")  # VF4 — 넓은 것부터
-LIVE = ("said", "confirmed", "guess")
-# SPEC-011 JC1 ~ JC5 — 1차 이해 `fetch` 칸(가져오기 계획) · 값이 enum 밖이면 기본값 · 장부 `consult.fetch.fixed[]`
-FETCH_ENUMS = {"about": ("targets", "topic"), "layers": ("self", "inherit", "sub"), "scope": ("branch", "all"),
-               "lineup": ("none", "names", "detail")}
-FETCH_DEFAULT = {"about": "targets", "layers": "sub", "scope": "branch", "lineup": "none"}
+WIDE = ("modality", "procedure", "product")  # D3 — 넓은 것부터
+SLOT_TABLES = {  # 칸 → 이름을 찾는 표(차례)
+    "site": ("site",),
+    "concern": ("concern", "effect"),  # WP-8 — 고민 칸 = gold 고민 · 효과 이름(효과 표 = 「타이트닝」 같은 이름)
+    "procedure": ("modality", "procedure", "procedure_case", "product"),
+    "product": ("modality", "procedure", "product", "procedure_case"),
+    None: TABLES,  # `ask.about` — 표를 가리지 않음
+}
 
 
 class UnderstandJSONError(ValueError):
@@ -33,59 +31,71 @@ class UnderstandJSONError(ValueError):
 
 @dataclass
 class Accepted:
-    targets: list[dict] = field(default_factory=list)  # {table, code, name, sure} · 순서 = 출력 순서
-    kind: str = "new"
-    kind_from: str = "understand"
-    sites: list[str] = field(default_factory=list)
-    withdraw: list[str] = field(default_factory=list)
-    kinds: list[str] = field(default_factory=list)
+    names: dict = field(default_factory=mm.empty_names)  # 메모 네 칸 이름(1차 값 그대로 · 같은 이름 한 번)
+    conditions: dict = field(default_factory=lambda: {s: [] for s in mm.COND_SLOTS})  # 풀린 값(셈 입력)
+    unresolved: list[dict] = field(default_factory=list)  # {slot, name} — gold · 명동점 이름 어디에도 없음
+    about: list[str] = field(default_factory=list)  # 1차 `ask.about`(이름)
+    ask_site: list[str] = field(default_factory=list)  # 1차 `ask.site`(이름)
+    ask_concern: list[str] = field(default_factory=list)  # 1차 `ask.concern`(이름)
+    list_conditions: dict = field(default_factory=lambda: {s: [] for s in mm.COND_SLOTS})  # 이번 목록을 지은 값
+    list_from: str = "memo"  # "ask"(이번 대상 값이 하나라도 풀림) · "memo"(메모 전체)
+    targets: list[dict] = field(default_factory=list)  # 2차 대상 {table, code, name} = 목록 조건 칸의 시술 · 제품 · 고민
+    question: str = ""  # 1차 `ask.question`(3차에 그대로)
     out: bool = False
-    out_names: list[str] = field(default_factory=list)  # 고침 3(r3 P2-4) — 손님이 댄 목록 밖 시술 이름(손님 말 그대로 · 소넷 판단)
-    out_cleared: list[str] = field(default_factory=list)  # 고침 4 — 명동점 이름 일치가 있어 앱이 거둔 out 이름(장부)
-    dropped: list[dict] = field(default_factory=list)
-    merged: list[dict] = field(default_factory=list)
-    added_from_sites: list[str] = field(default_factory=list)
-    follow_target: dict | None = None
-    country: str | None = None  # 0.5 CD6
-    topic: dict | None = None  # 0.5 TP13 — {move, to} · 칸 없음 · 깨짐 = None(LLM 판단 없음)
-    exclude: list[dict] = field(default_factory=list)  # 주제 튜플(11-22) — 「X 말고」 뺌 칸 {table, code, name}
-    pairs: list[dict] = field(
-        default_factory=list
-    )  # 테스트 고침 E — 부위 → 시술 · 제품 짝 {site, pick{table, code, name}}
-    fetch: dict = field(default_factory=lambda: fetch_of(None))  # SPEC-011 LG2 — {about, kinds, layers, scope, lineup, from, fixed}
+    turn_kind: str = "new"  # "talk" · "new"
+    kinds: list[str] = field(default_factory=list)  # 2차 기본 묶음(1차 칸 아님 · 늘 빔)
+    cart: list[dict] = field(default_factory=list)  # WP-7 · WP-8 — 1차 `cart` [{name, option}](담아 달라고 한 진료항목 · 말한 회차 · 샷)
 
     def view(self) -> dict:
-        """장부 `consult.understand.accepted`(꼴 = `parsed` 와 같은 칸)."""
-        return {
-            "targets": self.targets,
-            "kind": self.kind,
-            "sites": self.sites,
-            "withdraw": self.withdraw,
-            "kinds": self.kinds,
-            "out": self.out,
-            "out_names": self.out_names,
-            "out_cleared": self.out_cleared,
-            "country": self.country,
-            "topic": self.topic,
-            "exclude": self.exclude,
-            "pairs": self.pairs,
-            "fetch": self.fetch,
-        }
+        """장부 `consult.understand.accepted`."""
+        return {"memo": self.names, "conditions": self.conditions, "unresolved": self.unresolved,
+                "about": self.about, "site": self.ask_site, "concern": self.ask_concern,
+                "list_from": self.list_from, "targets": self.targets, "question": self.question, "out": self.out,
+                "cart": self.cart,
+                "turn_kind": self.turn_kind}
 
-    def as_dict(self) -> dict:
-        return asdict(self)
-
-
-EXCLUDE_TABLES = ("procedure", "modality", "procedure_case", "product")  # 뺌 칸 표(topics.EXCLUDE_TABLES 와 같음)
+    def list_view(self) -> dict:
+        """장부 `consult.list_from` — 이번 목록 · 2차 대상을 지은 값(이름 · 풀린 값 · 어디서)."""
+        return {"about": self.about, "site": self.ask_site, "concern": self.ask_concern, "from": self.list_from,
+                "conditions": self.list_conditions}
 
 
 def norm(s: str) -> str:
-    """VF4 — 허브 R1 과 같은 식(공백 연속 제거 + 소문자 · 다른 정규화 없음)."""
+    """허브 R1 과 같은 식(공백 연속 제거 + 소문자 · 다른 정규화 없음)."""
     return re.sub(r"\s+", "", s or "").lower()
 
 
+ALIAS_FORM = re.compile(r"^(?P<head>.+?)\s*\(=\s*(?P<alias>[^()]*)\)\s*$")  # 1차 입력 이름 목록 줄 꼴(understand.names_text)
+NUM_FORM = re.compile(r"^\d+\)\s*(?P<name>.+)$")  # 「# 화면 진료항목」 · 선택지 · 목록 줄 꼴 「k) 이름」
+CODE_FORM = re.compile(r"^(?P<name>.+?)\((?:[a-z_]+:)?[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\)\s*$")  # 「# 누른 것」 줄 꼴 「이름(코드)」
+
+
+def _bare(name: str) -> tuple[str, list[str]]:
+    """표기 벗기기 → (이름, 별칭들). 「k) 이름」 · 「이름(코드)」 · 「이름 (= 별칭, …)」(입력 줄 꼴)만."""
+    x = name.strip()
+    for rx in (NUM_FORM, CODE_FORM):
+        m = rx.match(x)
+        if m:
+            x = m.group("name").strip()
+    m = ALIAS_FORM.match(x)
+    if m:
+        return m.group("head").strip(), [a.strip() for a in m.group("alias").split(",") if a.strip()]
+    return x, []
+
+
+def name_forms(name: str) -> list[str]:
+    """WP-10 — 1차가 입력 줄 표기째 낸 이름의 풀이 후보(차례): 그대로 → 벗긴 이름 → 별칭들. 표기만 벗긴다(뜻 판단 0)."""
+    head, aliases = _bare(name)
+    return list(dict.fromkeys(x for x in (name.strip(), head, *aliases) if x))
+
+
+def clean_name(name: str) -> str:
+    """메모 · cart 에 둘 이름 = 표기를 벗긴 이름(다음 턴 1차 입력 메모 줄이 같은 꼴을 되풀이하지 않게)."""
+    return _bare(name)[0] or name
+
+
 def last_object(text: str) -> dict | None:
-    """글 안의 맨 끝 완결 JSON 객체(바깥 꼴만 · `targets` 또는 `kind` 칸이 있는 것) — 없으면 None."""
+    """D1 — 글 안의 맨 끝 완결 JSON 객체(`memo` 칸이 있는 것) — 없으면 None."""
     dec = json.JSONDecoder()
     found, i = None, text.find("{")
     while i >= 0:
@@ -94,15 +104,14 @@ def last_object(text: str) -> dict | None:
         except ValueError:
             i = text.find("{", i + 1)
             continue
-        if isinstance(d, dict) and ("targets" in d or "kind" in d):  # 검수 P2-1 — 꼬리 조각 객체({"scope": …})는 받지 않는다
+        if isinstance(d, dict) and "memo" in d:
             found = d
         i = text.find("{", end)
     return found
 
 
 def parse(output_raw: str) -> dict:
-    """VF1 — 첫 `{` 부터 마지막 `}` 까지. SPEC-011 WP-1 재생(11-23): 그 범위가 JSON 이 아니면(이해 호출이 객체를 낸 뒤 「Wait —」
-    로 고쳐 객체를 하나 더 냄 · 표본 54 턴 가운데 2) **맨 끝 완결 객체**를 받는다 — 고친 쪽이 최종 답이다."""
+    """D1 — 첫 `{` 부터 마지막 `}` 까지. 그 범위가 JSON 이 아니면 **맨 끝 완결 객체**. `memo` 가 객체가 아니면 깨짐(`shape`)."""
     i, j = (output_raw or "").find("{"), (output_raw or "").rfind("}")
     if i < 0 or j < i:
         raise UnderstandJSONError("no_object")
@@ -114,208 +123,183 @@ def parse(output_raw: str) -> dict:
             raise UnderstandJSONError("json") from e
     if not isinstance(d, dict):
         raise UnderstandJSONError("not_object")
+    if not isinstance(d.get("memo"), dict):
+        raise UnderstandJSONError("shape")
     return d
 
 
 def parsed_view(d: dict) -> dict:
-    """장부 `consult.understand.parsed` — 읽은 그대로(여섯 칸 + 0.5 `country` · `topic`)."""
-    return {
-        k: d.get(k)
-        for k in ("targets", "kind", "sites", "withdraw", "kinds", "out", "out_names", "country", "topic", "exclude", "pairs",
-                  "fetch")
-    }
+    """장부 `consult.understand.parsed` — 읽은 그대로."""
+    return {k: d.get(k) for k in ("memo", "ask", "out", "cart")}
 
 
-def fetch_of(raw: object) -> dict:
-    """SPEC-011 §3-1 검증 — 칸이 없으면 전부 기본값(`from = default`) · enum 밖 값은 기본값으로 바꾸고 칸 이름을 `fixed[]` 에 ·
-    `kinds` 의 모르는 코드는 버린다(`fixed` 에 `kinds`). `layers` 는 0.6.0 프롬프트에서 뺀 칸이라 없어도 고침이 아니다(JC3 — 2차는
-    늘 `sub`)."""
-    if not isinstance(raw, dict):
-        return {**FETCH_DEFAULT, "kinds": [], "from": "default", "fixed": []}
-    out: dict = {"from": "understand", "fixed": []}
-    for k, allowed in FETCH_ENUMS.items():
-        v = raw.get(k)
-        if v in allowed:
-            out[k] = v
-        else:
-            out[k] = FETCH_DEFAULT[k]
-            if not (k == "layers" and v is None):
-                out["fixed"].append(k)
-    rk = raw.get("kinds")
-    got = [x for x in (rk if isinstance(rk, list) else []) if isinstance(x, str)]
-    out["kinds"] = [k for k in KIND_CODES if k in got]
-    if rk is not None and (not isinstance(rk, list) or len(set(got)) != len(out["kinds"]) or len(got) != len(rk)):
-        out["fixed"].append("kinds")
-    return {k: out[k] for k in ("about", "kinds", "layers", "scope", "lineup", "from", "fixed")}
+def _strs(raw: object) -> list[str]:
+    xs = raw if isinstance(raw, list) else ([raw] if isinstance(raw, str) else [])
+    return list(dict.fromkeys(clean_name(x) for x in xs if isinstance(x, str) and x.strip()))  # WP-10 — 표기 벗김
 
 
-def topic_of(raw: object, prev_ids: list[str]) -> dict | None:
-    """TP13 검증 — `move` 가 셋 밖이면 없음 · `to` 가 앞 주제 id 가 아니면 null · 꼴이 깨지면 없음."""
-    if not isinstance(raw, dict) or raw.get("move") not in MOVES:
+@dataclass
+class Index:
+    """이름(`norm`) → gold 값 · 명동점 이름 → 진료항목(턴마다 한 번 짓는다)."""
+    by_name: dict[str, list[tuple[str, str]]]
+    wide: dict[str, tuple[str, str]]
+
+
+def index(el: EntryList) -> Index:
+    by: dict[str, list[tuple[str, str]]] = {}
+    for (t, c), it in el.items.items():
+        for n in (it.name, *it.aliases):
+            k = norm(n)
+            if k and (t, c) not in by.setdefault(k, []):
+                by[k].append((t, c))
+    return Index(by, wide_index(el))
+
+
+def wide_index(el: EntryList) -> dict[str, tuple[str, str]]:
+    """D3 — gold 목록에서 이름(`norm`)마다 가장 넓은 계열 · 시술 · 제품(계열 > 시술 > 제품 · 같은 표면 목록 차례 처음 것)."""
+    out: dict[str, tuple[str, str]] = {}
+    for (t, c), it in el.items.items():
+        if t not in WIDE:
+            continue
+        k = norm(it.name)
+        if k and (k not in out or WIDE.index(t) < WIDE.index(out[k][0])):
+            out[k] = (t, c)
+    return out
+
+
+def _gold(name: str, slot: str | None, el: EntryList, ix: Index) -> tuple[str, str] | None:
+    """gold 값 하나 — `table:code` 로 왔으면 그대로(목록에 있을 때) · 이름(별칭)이면 칸의 표 차례로 · 고르기 칸은 같은 이름의
+    가장 넓은 값(D3)."""
+    t, sep, c = name.partition(":")
+    if sep and t in TABLES and el.has(t, c.strip()):
+        return t, c.strip()
+    k = norm(name)
+    tables = SLOT_TABLES.get(slot, TABLES)
+    if slot != "site" and k in ix.wide and ix.wide[k][0] in tables:
+        return ix.wide[k]
+    hits = ix.by_name.get(k) or []
+    for tb in tables:
+        for x in hits:
+            if x[0] == tb:
+                return x
+    return None
+
+
+def _branch(name: str, kos) -> dict | None:
+    """명동점 이름(진료항목 · 시술 묶음 이름 · D6 이름 일치) — 이름 전체가 그 이름일 때만 → `{table: "name", items}`."""
+    if kos is None:
         return None
-    to = raw.get("to")
-    return {"move": raw["move"], "to": str(to) if to is not None and str(to) in prev_ids else None}
+    from clinic_chat.consult import detect as dt
+
+    k = norm(name)
+    for h in dt.name_hits(kos, name):
+        if norm(h.name) == k and h.items:
+            return {"table": "name", "code": h.name, "name": h.name, "items": list(h.items)}
+    return None
 
 
-def _live(obj: dict, table: str, code: str) -> bool:
-    from clinic_chat.consult import state as cst
+def resolve(name: str, slot: str | None, el: EntryList, ix: Index, kos=None) -> dict | None:
+    """이름 하나 → 값 `{table, code, name(, items)}` | None(풀지 못함). WP-10 — 입력 줄 표기째 온 이름은 후보(`name_forms`)
+    차례로 — 후보마다 gold → 명동점 이름."""
+    for nm in name_forms(name):
+        g = _gold(nm, slot, el, ix)
+        if g is not None:
+            return {"table": g[0], "code": g[1], "name": el.name(*g)}
+        if slot not in ("site", "concern"):
+            b = _branch(nm, kos)
+            if b is not None:
+                return b
+    return None
 
-    it = cst.find(obj, table, code)
-    return it is not None and it.get("state") in LIVE
+
+def _cond_slot(v: dict, slot: str) -> str:
+    """값이 들 조건 칸 — 부위 = site · 제품 표 = product · 그 밖(계열 · 시술 · 케이스 · 명동점 이름) = procedure(표가 정함)."""
+    if slot == "site" or v["table"] == "site":
+        return "site"
+    if v["table"] in ("concern", "effect"):
+        return "concern"
+    return "product" if v["table"] == "product" else "procedure"
 
 
-def verify(
-    parsed: dict,
-    el: EntryList,
-    obj: dict,
-    *,
-    first_turn: bool,
-    talk_streak: int,
-    talk_max: int,
-    prev_row: dict | None,
-    prev_topic_ids: list[str] | None = None,
-) -> Accepted:
-    a = Accepted()
-    a.country = parsed.get("country") if parsed.get("country") in COUNTRIES else None  # 0.5 CD6
-    a.topic = topic_of(parsed.get("topic"), list(prev_topic_ids or []))  # 0.5 TP13
-    # 턴 종류(VF6 · VF7 · VF11)
-    kind = parsed.get("kind")
-    if kind not in KINDS:
-        kind, a.kind_from = "new", "bad_value"
-    if first_turn and kind == "follow":
-        kind, a.kind_from = "new", "first_follow"
-    if kind == "talk" and talk_streak >= talk_max:
-        kind, a.kind_from = "new", "talk_max"
-    a.kind = kind
-    # VF2 · VF3 · VF10(sure)
-    raw = parsed.get("targets")
-    seen: dict[tuple[str, str], dict] = {}
-    for x in raw if isinstance(raw, list) else []:
-        if not isinstance(x, dict) or not isinstance(x.get("table"), str) or not isinstance(x.get("code"), str):
-            a.dropped.append(
-                {
-                    "table": (x or {}).get("table") if isinstance(x, dict) else None,
-                    "code": (x or {}).get("code") if isinstance(x, dict) else None,
-                    "why": "bad_shape",
-                }
-            )
+def _targets_of(vals: list[dict], kos) -> list[dict]:
+    """2차 대상(gold 값 · 부위 빼고) — 명동점 이름 값은 그 진료항목의 허브 시술 코드로(매핑 데이터)."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for v in vals:
+        if v["table"] == "name":
+            for c in v.get("items") or []:
+                it = (kos.item.get(c) if kos is not None else None) or {}
+                for p in (it.get("hub") or {}).get("procedure_codes") or []:
+                    x = {"table": "procedure", "code": p, "name": ""}
+                    if mm.node(x) not in seen:
+                        seen.add(mm.node(x))
+                        out.append(x)
             continue
-        t, c = x["table"], x["code"]
-        if t not in TABLES or not el.has(t, c):
-            a.dropped.append({"table": t, "code": c, "why": "not_in_gold"})
+        if v["table"] in TABLES and mm.node(v) not in seen:
+            seen.add(mm.node(v))
+            out.append({"table": v["table"], "code": v["code"], "name": v.get("name") or ""})
+    return out
+
+
+def cart_of(raw: object) -> list[dict]:
+    """WP-8 — 1차 `cart` → [{name, option}](이름만 온 글 줄은 option "" · 같은 (이름, 옵션) 한 번)."""
+    xs = raw if isinstance(raw, list) else ([raw] if raw else [])
+    out: list[dict] = []
+    for x in xs:
+        if isinstance(x, str):
+            x = {"name": x}
+        if not isinstance(x, dict) or not isinstance(x.get("name"), str) or not x["name"].strip():
             continue
-        sure = x.get("sure") if isinstance(x.get("sure"), bool) else False
-        if (t, c) in seen:
-            if seen[(t, c)]["sure"] != sure:
-                seen[(t, c)]["sure"] = False
-            a.dropped.append({"table": t, "code": c, "why": "dup"})
-            continue
-        seen[(t, c)] = {"table": t, "code": c, "name": el.name(t, c), "sure": sure}
-    tg = list(seen.values())
-    # VF4 — 계열 · 시술 · 제품 같은 이름 → 가장 넓은 것 하나
-    groups: dict[str, list[dict]] = {}
-    for x in tg:
-        if x["table"] in WIDE:
-            groups.setdefault(norm(x["name"]), []).append(x)
-    drop_ids: set[int] = set()
-    for xs in groups.values():
-        if len(xs) < 2:
-            continue
-        keep = min(xs, key=lambda x: WIDE.index(x["table"]))
-        folded = [x for x in xs if x is not keep]
-        drop_ids |= {id(x) for x in folded}
-        a.merged.append(
-            {"kept": f"{keep['table']}:{keep['code']}", "folded": [f"{x['table']}:{x['code']}" for x in folded]}
-        )
-    tg = [x for x in tg if id(x) not in drop_ids]
-    # VF6 — talk 의 대상 버림 · follow + [] → 앞 대상
-    if kind == "talk" and tg:
-        a.dropped += [{"table": x["table"], "code": x["code"], "why": "talk"} for x in tg]
-        tg = []
-    if kind == "follow" and not tg:
-        ft = tk.follow_target(obj, prev_row)
-        if ft is not None and el.has(ft["table"], ft["code"]):
-            a.follow_target = {"table": ft["table"], "code": ft["code"]}
-            tg = [
-                {
-                    "table": ft["table"],
-                    "code": ft["code"],
-                    "name": ft.get("name") or el.name(ft["table"], ft["code"]),
-                    "sure": True,
-                }
-            ]
-    # VF8 ⓐ ⓑ — 부위 거르개는 site 코드만 · sites 에만 있는 부위는 targets 끝에
-    sites: list[str] = []
-    rs = parsed.get("sites")
-    for sc in rs if isinstance(rs, list) and kind != "talk" else []:
-        if isinstance(sc, str) and el.has("site", sc):
-            if sc not in sites:
-                sites.append(sc)
-        else:
-            a.dropped.append(
-                {"table": "site", "code": sc if isinstance(sc, str) else None, "why": "not_in_gold", "field": "sites"}
-            )
-    have = {(x["table"], x["code"]) for x in tg}
-    for sc in sites:
-        if ("site", sc) not in have:
-            tg.append({"table": "site", "code": sc, "name": el.name("site", sc), "sure": True})
-            a.added_from_sites.append(sc)
-    # VF9 — 거둠: "table:code" · 객체에 살아 있는 것만 · targets 와 겹치면 거둠이 앞선다
-    wd: list[str] = []
-    rw = parsed.get("withdraw")
-    for w in rw if isinstance(rw, list) else []:
-        if not isinstance(w, str) or ":" not in w:
-            continue
-        t, _, c = w.partition(":")
-        if _live(obj, t, c) and w not in wd:
-            wd.append(w)
-    if wd:
-        gone = set(wd)
-        a.dropped += [
-            {"table": x["table"], "code": x["code"], "why": "withdraw"}
-            for x in tg
-            if f"{x['table']}:{x['code']}" in gone
-        ]
-        tg = [x for x in tg if f"{x['table']}:{x['code']}" not in gone]
-        sites = [s for s in sites if f"site:{s}" not in gone]
-    # 주제 튜플(11-22) — 뺌: "table:code" · 시술 · 계열 · 케이스 · 제품 표 · 목록에 있는 것만 · targets 와 겹치면 뺌이 앞선다
-    ex: list[dict] = []
-    rx = parsed.get("exclude")
-    for w in rx if isinstance(rx, list) else []:
-        if not isinstance(w, str) or ":" not in w:
-            continue
-        t, _, c = w.partition(":")
-        if t in EXCLUDE_TABLES and el.has(t, c) and all((t, c) != (x["table"], x["code"]) for x in ex):
-            ex.append({"table": t, "code": c, "name": el.name(t, c)})
-    if ex:
-        gone_x = {(x["table"], x["code"]) for x in ex}
-        a.dropped += [
-            {"table": x["table"], "code": x["code"], "why": "exclude"} for x in tg if (x["table"], x["code"]) in gone_x
-        ]
-        tg = [x for x in tg if (x["table"], x["code"]) not in gone_x]
-    a.exclude = ex
-    # 테스트 고침 E — 짝: {"site": "SITE-…", "pick": "table:code"} · 목록에 있는 부위 · 시술 · 제품만(그 밖 버림)
-    prs: list[dict] = []
-    rp = parsed.get("pairs")
-    for x in rp if isinstance(rp, list) else []:
-        if not isinstance(x, dict) or not isinstance(x.get("site"), str) or not isinstance(x.get("pick"), str):
-            continue
-        t, _, c = x["pick"].partition(":")
-        if el.has("site", x["site"]) and t in EXCLUDE_TABLES and el.has(t, c):
-            prs.append({"site": x["site"], "pick": {"table": t, "code": c, "name": el.name(t, c)}})
-    a.pairs = prs
-    # VF10 — 정보 종류(걷기 `KIND_CODES` 순 · 한 번) · out
-    rk = parsed.get("kinds")
-    got = {k for k in (rk if isinstance(rk, list) else []) if isinstance(k, str)}
-    a.kinds = [k for k in KIND_CODES if k in got]
-    a.out = parsed.get("out") if isinstance(parsed.get("out"), bool) else False
-    # 고침 3(r3 P2-4) — 목록 밖 이름: 글자 칸만 받는다(빈 값 · 같은 값 한 번). 명동점 진료항목 0 인지는 앱이 매핑으로 다시 본다.
-    on = parsed.get("out_names")
-    a.out_names = list(dict.fromkeys(x.strip() for x in (on if isinstance(on, list) else []) if isinstance(x, str) and x.strip()))
-    a.fetch = fetch_of(parsed.get("fetch"))  # SPEC-011 JC1 ~ JC5
-    a.targets, a.sites, a.withdraw = tg, sites, wd
-    if (
-        a.kind == "new" and not tg and wd
-    ):  # 검수 L-1 — 대상 없이 거둠만 = talk 갈래(객체가 바뀌면 조회 · 리스트 — TT2 · 사용자 확인)
-        a.kind, a.kind_from = "talk", "withdraw_only"
-    return a
+        o = x.get("option")
+        e = {"name": clean_name(x["name"]), "option": o.strip() if isinstance(o, str) else ""}  # WP-10 — 표기 벗김
+        if e not in out:
+            out.append(e)
+    return out
+
+
+def accept(parsed: dict, el: EntryList, *, prev: dict | None, kos=None) -> Accepted:
+    """1차 출력 → `Accepted`. `prev` = 앞 턴 장부 메모(말만 턴 판단 · 기록)."""
+    acc = Accepted()
+    ix = index(el)
+    raw = parsed.get("memo") or {}
+    seen: set[str] = set()
+    for slot in mm.NAME_SLOTS:
+        acc.names[slot] = _strs(raw.get(slot))
+        for nm in acc.names[slot]:
+            v = resolve(nm, slot, el, ix, kos)
+            if v is None:
+                acc.unresolved.append({"slot": slot, "name": nm})
+                continue
+            if mm.node(v) in seen:
+                continue
+            seen.add(mm.node(v))
+            acc.conditions[_cond_slot(v, slot)].append(v)
+    ask = parsed.get("ask") if isinstance(parsed.get("ask"), dict) else {}
+    acc.about, acc.ask_site, acc.ask_concern = (_strs(ask.get(k)) for k in ("about", "site", "concern"))
+    q = ask.get("question")
+    acc.question = q.strip() if isinstance(q, str) else ""
+    acc.out = parsed.get("out") is True
+    acc.cart = cart_of(parsed.get("cart"))
+    # WP-6 — 이번 대상(ask) 값으로 목록 조건 칸을 짓는다 · 하나도 안 풀리면 메모 전체(데이터)
+    lc = {s: [] for s in mm.COND_SLOTS}
+    got: set[str] = set()
+    for slot, names in ((None, acc.about), ("site", acc.ask_site), ("concern", acc.ask_concern)):
+        for nm in names:
+            v = resolve(nm, slot, el, ix, kos)
+            if v is not None and mm.node(v) not in got:
+                got.add(mm.node(v))
+                lc[_cond_slot(v, slot or "")].append(v)
+    if mm.is_empty(lc):
+        lc, acc.list_from = {s: list(acc.conditions[s]) for s in mm.COND_SLOTS}, "memo"
+    else:
+        acc.list_from = "ask"
+    acc.list_conditions = lc
+    acc.targets = _targets_of([v for s in ("concern", *mm.PICK) for v in lc[s]], kos)
+    if el is not None:
+        for t in acc.targets:
+            t["name"] = t["name"] or el.name(t["table"], t["code"])
+    same = mm.keys(acc.conditions) == mm.keys((prev or {}).get("conditions")) and \
+        mm.names_of(acc.names) == mm.names_of(prev)
+    if same and not (acc.about or acc.ask_site or acc.ask_concern or acc.question or acc.out or acc.cart):
+        acc.turn_kind = "talk"
+    return acc

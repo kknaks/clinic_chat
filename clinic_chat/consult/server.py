@@ -27,6 +27,7 @@ from clinic_chat.consult import cart as cart_mod
 from clinic_chat.consult import images as img_mod
 from clinic_chat.consult import items_view as iv_mod
 from clinic_chat.consult import kos_map as kos_mod
+from clinic_chat.consult import memo as mm
 from clinic_chat.consult import modal as modal_mod
 from clinic_chat.consult import plan as plan_mod
 from clinic_chat.consult import prompt as prompt_mod
@@ -137,10 +138,11 @@ def create_app(settings: Settings | None = None, *, turn_fn: TurnFn | None = Non
         return HTMLResponse(html)
 
     def items_of(c: Conv, site: str | None = None) -> dict:
-        """0.5 — 마지막 주제 목록(IL11 · TP9) · 없으면 마지막 `items` 칸의 코드로 왼쪽 값(FS · IL)."""
-        topics, active = c.last_topics()
-        if topics:
-            return iv_mod.topics_view(kos, topics, active, site=site, max_n=s.chat_topic_max)
+        """WP-7 — 마지막 화면(`consult.screen` = 답이 추천 · 말한 진료항목 · 그 부위 + 대화 부위) · 없으면 마지막 `items` 칸."""
+        sh = c.last_screen()
+        if sh:
+            return iv_mod.view(kos, list(sh.get("codes") or []), cart={e["code"] for e in c.cart}, site=site,
+                               sites=list(sh.get("sites") or []))
         return iv_mod.view(kos, list((c.last_items() or {}).get("codes") or []), site=site)
 
     async def drive(c: Conv, n: int, question: str, clicked_at: float, viewing: str | None = None) -> None:
@@ -214,9 +216,12 @@ def create_app(settings: Settings | None = None, *, turn_fn: TurnFn | None = Non
         재료 = 그 대화가 이미 읽은 응답(메모) · 없으면 QY1 꼴 조회(메모에 넣는다 — N-6). 받지 않는 코드는 4xx 조각."""
         c = ctx.ledger.get(conv_id)
         codes = list(dict.fromkeys(x for x in concern or [] if x))
-        if c is None or c.consult is None or not codes:
+        m = c.last_memo() if c is not None else None
+        if c is None or not m or mm.is_empty(m.get("conditions")) or not codes:
             return HTMLResponse(ctx.render.error("x", "view_rejected"), status_code=404)
-        ok = view_codes(c.consult)
+        tv = mm.view(m, None, (c.record or {}).get("shown"))  # WP-5 — 메모 보기(저장 안 함)
+        plan_mod.derive(tv, c.memo)  # 하위 고민(`concern_sites`)은 이미 읽은 응답에서
+        ok = view_codes(tv)
         if any(x not in ok for x in codes):
             return HTMLResponse(ctx.render.error("x", "view_rejected"), status_code=422)
         d = ctx.deps_factory(s)
@@ -228,7 +233,7 @@ def create_app(settings: Settings | None = None, *, turn_fn: TurnFn | None = Non
                 reads.extend(got or await reader.get(plan_mod.qy1_plain(code), "QY1"))
         except HubError:  # 검수 N-4 — 허브 오류는 500 이 아니라 오류 조각
             return HTMLResponse(ctx.render.error("x", "hub"), status_code=502)
-        lst = view_list(c.consult, reads, codes, c.last_list())
+        lst = view_list(tv, reads, codes, c.last_list())
         return HTMLResponse(ctx.render.list(lst))
 
     @app.get("/c/{conv_id}/items", response_class=HTMLResponse)
@@ -237,23 +242,7 @@ def create_app(settings: Settings | None = None, *, turn_fn: TurnFn | None = Non
         if site and site not in kos.sites:
             return HTMLResponse("", status_code=404)
         c = conv_of(conv_id)
-        topics, active = c.last_topics()
-        owner = iv_mod.site_owner(topics, active, site) if site and topics else None
-        if owner is not None and owner != str(active):  # 테스트 고침 D — 앞 주제 점 = 그 주제 조건으로(보기만 · 장부 줄 0)
-            iv = iv_mod.topics_view(kos, topics, owner, site=site, max_n=s.chat_topic_max)
-            return HTMLResponse(ctx.render.items(iv, conv_id))
         return HTMLResponse(ctx.render.items(items_of(c, site), conv_id))
-
-    @app.post("/c/{conv_id}/topic", response_class=HTMLResponse)
-    async def topic_switch(conv_id: str, id: str = Form("")) -> HTMLResponse:  # noqa: A002 — 스펙 `hx-vals {id}`
-        """0.5 TP3 1 — 앞 주제 머리 누름 → 그 주제가 지금 주제(턴 아님 · 조건만 되살림 · 장부 줄 `topic_switch`) → 목록 ·
-        점 · 몸 목록 조각. 없는 주제 · 주제 없는 대화 = 404(WP-2 틀 — 조건 되살림 셈은 WP-3)."""
-        c = ctx.ledger.get(conv_id)
-        topics, _ = c.last_topics() if c is not None else ([], None)
-        if c is None or not any(str(t.get("id")) == id for t in topics):
-            return HTMLResponse("", status_code=404)
-        ctx.ledger.topic_switch(c, id)
-        return HTMLResponse(ctx.render.items(items_of(c), conv_id))
 
     @app.post("/c/{conv_id}/cart", response_class=HTMLResponse)
     async def cart_op(conv_id: str, op: str = Form(...), code: str = Form(""), product_key: str = Form(""),

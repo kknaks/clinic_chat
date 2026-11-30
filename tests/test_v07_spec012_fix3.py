@@ -61,25 +61,6 @@ CASE = {"table": "procedure_case", "code": "CAS-9", "name": "사각턱보톡스"
 SITE = {"table": "site", "code": "S-JAW", "name": "턱", "sure": True}
 
 
-def test_case_inside_list_is_same_utterance():
-    """S10 T2 「턱 보톡스 맞고 싶다고」 — 1차가 케이스를 내도 목록 안 · 시술 · 부위가 주제 값과 같으면 주제 시술 값으로(같은 목록)."""
-    out, rec = asyncio.run(_turn("턱 보톡스 맞고 싶다고", TOPIC)._case_same_targets(KOS_CASE, [SITE, CASE]))
-    assert [(x["table"], x["code"]) for x in out] == [("site", "S-JAW"), ("procedure", "PRC-1")]
-    assert out[1]["from"] == "case_same" and rec == [{"case": "CAS-9", "to": ["PRC-1"]}]
-
-
-def test_case_kept_when_named_or_outside_list():
-    """케이스 이름을 그대로 말했으면(규칙 13) · 케이스 진료항목이 목록 밖이면 · 주제 시술이 다르면 케이스 그대로(좁히기)."""
-    named, rec = asyncio.run(_turn("사각턱보톡스로 할래", TOPIC)._case_same_targets(KOS_CASE, [SITE, CASE]))
-    assert CASE in named and not rec
-    out_case = {**CASE, "code": "CAS-OUT"}
-    outside, rec2 = asyncio.run(_turn("턱 보톡스", TOPIC)._case_same_targets(KOS_CASE, [SITE, out_case]))
-    assert out_case in outside and not rec2
-    other = {**TOPIC, "conditions": {**TOPIC["conditions"], "procedure": [{"table": "procedure", "code": "PRC-2"}]}}
-    diff, rec3 = asyncio.run(_turn("턱 보톡스", other)._case_same_targets(KOS_CASE, [SITE, CASE]))
-    assert CASE in diff and not rec3
-
-
 # ---------- P2-2 매핑 밖 패키지 = 이름만 ----------
 
 
@@ -103,29 +84,18 @@ def test_out_names_parsed_and_absent_line_first():
     from clinic_chat.consult import verify as vf
     from tests.test_v05_llm_block import KOS, kos
 
-    a = vf.Accepted()
-    assert a.out_names == [] and "out_names" in a.view()
-    assert '"out_names":[]' in PROMPT["pick"]["rules"][1]  # 1차 출력 꼴
+    a = vf.Accepted()  # WP-5 — out_names 칸 없음(명동점 없음 사실 줄은 풀지 못한 메모 · about 이름에서)
+    assert a.unresolved == [] and "unresolved" in a.view() and "out_names" not in a.view()
+    assert '"out":false' in PROMPT["pick"]["rules"][1] and "out_names" not in PROMPT["pick"]["rules"][1]  # 1차 출력 꼴
     k = kos()
     base = dict(cond={"unmatched": True}, items=[], cart=[], cart_rec=None, viewed=[], pairs={}, pairs_capped=False,
-                course=[], figs=[], sent={"codes": set(), "cart_sig": "", "pairs": set()}, items_max=30)
+                course=[], figs=[], sent={"codes": set(), "cart_sig": "", "pairs": set()})
     text, meta = kb.build(k, KOS, **base, absent=[{"name": "가짜이식", "branch_items": 0}])
     lines = text.split("\n")
     assert lines[1].startswith(KOS["labels"]["absent"]) and "가짜이식" in lines[1] and lines[2].startswith(KOS["labels"]["conditions"])
     assert meta["absent"] == [{"name": "가짜이식", "branch_items": 0}]
     text0, meta0 = kb.build(k, KOS, **base)
     assert KOS["labels"]["absent"] not in text0 and meta0["absent"] == []
-
-
-def test_verify_out_names_strings_only():
-    from clinic_chat.consult import verify as vf
-
-    el = SimpleNamespace(has=lambda t, c: False, name=lambda t, c: "", gold_hash="")
-    parsed = {"targets": [], "kind": "new", "sites": [], "withdraw": [], "kinds": [], "out": True,
-              "out_names": ["가짜이식", " 가짜이식 ", "", 3, None], "topic": {"move": "new", "to": None}}
-    a = vf.verify(parsed, el, {}, first_turn=False, talk_streak=0, talk_max=3, prev_row=None)
-    assert a.out_names == ["가짜이식"]
-
 
 # ---------- P2-6 물은 kinds · 늘 읽은 안전 표지 ----------
 
@@ -150,5 +120,5 @@ def test_prompt_r25_and_r22_principles_only():
     rules = PROMPT["kos"]["rules"]
     r25 = next(r for r in rules if r.startswith("R25."))
     r22 = next(r for r in rules if r.startswith("R22."))
-    assert "asked_kinds" in r25 and "safety_always" in r25 and "absent" in r22 and "branch_items" in r22
+    assert "question" in r25 and "asked_kinds" not in r25 and "safety_always" in r25 and "absent" in r22 and "branch_items" in r22
     assert "「" not in r25 and "「" not in r22  # 따옴 예문 0

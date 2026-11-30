@@ -206,57 +206,6 @@ def cond_names(conditions: dict | None) -> list[str]:
     return list(dict.fromkeys(x for x in out if x))  # 같은 이름 한 번(제품 이름 · 이름 일치가 같을 때)
 
 
-def topics_view(
-    kos: KosMap, topics: list[dict], active: str | None, *, site: str | None = None, max_n: int = 6
-) -> dict:
-    """§4-3 IL11 · TP9 · TP11 — 지금 주제(맨 위 · 펼침 · 안 = `view`) + 앞 주제(만든 차례 역순 · 접힘 머리만) · 보이는 수
-    `max_n`(지금 + 앞 max_n - 1) · 주제가 하나면 머리 없음(`show_topics` False). 점 · 몸 목록은 지금 주제의 대화 부위(`sites` — A-1)."""
-    by_id = {str(t.get("id")): t for t in topics or []}
-    cur = by_id.get(str(active)) if active is not None else None
-    if cur is None and topics:
-        cur = topics[-1]
-    v = view(kos, list((cur or {}).get("items") or []), site=site, sites=list((cur or {}).get("sites") or []))
-    prev = sorted((t for t in topics or [] if t is not cur), key=lambda t: t.get("created_turn") or 0, reverse=True)
-    heads = [cur, *prev][: max(1, max_n)] if cur is not None else []
-    v["topics"] = [
-        {
-            "id": str(t.get("id")),
-            "current": t is cur,
-            "conds": cond_names(t.get("conditions")),
-            "n": len(t.get("items") or []),
-        }
-        for t in heads
-    ]
-    v["show_topics"] = len(v["topics"]) >= 1  # 테스트 고침 E(11-23) — 주제가 하나여도 머리를 보인다
-    # 테스트 고침 D(사용자 11-23) — 얼굴 점은 늘 다 뜬다: 점 = 대화 전체(모든 주제)의 부위 · 지금(보이는) 주제 점만 강조
-    # (`current`) · 점마다 그 부위를 가진 주제(`topic` — 지금 주제가 가지면 지금 주제 · 아니면 가장 최근 앞 주제)
-    owner: dict[str, str] = {}
-    order: list[str] = []
-    for t in [*(sorted(topics or [], key=lambda t: t.get("created_turn") or 0))]:
-        for s_ in t.get("sites") or []:
-            if s_ not in order:
-                order.append(s_)
-            owner[s_] = str(t.get("id"))
-    for s_ in (cur or {}).get("sites") or []:
-        owner[s_] = str((cur or {}).get("id"))
-    dots, body = dots_of(kos, order)
-    mine = set((cur or {}).get("sites") or [])
-    for d in [*dots, *body]:
-        d["topic"] = owner.get(d["site_code"], "")
-        d["current"] = d["site_code"] in mine
-    v["dots"], v["body"] = dots, body
-    return v
-
-
-def site_owner(topics: list[dict], active: str | None, site: str) -> str | None:
-    """점 누름 — 그 부위를 가진 주제(지금 주제가 가지면 지금 주제 · 아니면 가장 최근 앞 주제 · 없으면 None)."""
-    cur = next((t for t in topics or [] if str(t.get("id")) == str(active)), None)
-    if cur is not None and site in (cur.get("sites") or []):
-        return str(cur["id"])
-    have = [t for t in topics or [] if site in (t.get("sites") or [])]
-    return str(max(have, key=lambda t: t.get("created_turn") or 0)["id"]) if have else None
-
-
 def face_sites(kos: KosMap) -> list[dict]:
     """FS6 `/face-check` — `$J` 얼굴 부위 전부(코드 · 좌표 px)."""
     return [

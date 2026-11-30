@@ -18,7 +18,6 @@ from fastapi.testclient import TestClient
 from clinic_chat.config import ROOT
 from clinic_chat.consult import detect as dt
 from clinic_chat.consult import kos_map as km
-from clinic_chat.consult import topics as tp
 from clinic_chat.consult.server import create_app
 from tests.conftest import KOS_FIXTURE, KOS_FIXTURE_ITEMS
 from tests.fake_hub import FakeHub
@@ -260,18 +259,6 @@ def test_site_sf2_sf3_and_cz1():
     assert run(d.items({"site": [v("site", "ZS-404")]})).codes == []
 
 
-def test_name_values_bypass_cz1_and_order_first():
-    d, _ = det()
-    hits = dt.name_hits(kos(), "가짜 시트팩")
-    turn, _ = tp.turn_conditions([], hits, None)
-    assert run(d.items(turn)).codes == ["ZZ-시트"]  # E7 — 케이스 0 은 이름 일치로만(U-9)
-    turn2, _ = tp.turn_conditions([{"table": "site", "code": "ZS-007", "name": "얼굴"}], hits, None)
-    assert run(d.items(turn2)).codes == []  # 이름(시트) ∩ 부위(얼굴 — CZ1 로 시트 빠짐) = 0
-    hits3 = dt.name_hits(kos(), "가짜 입꼬리 보톡스 B")
-    turn3, _ = tp.turn_conditions([{"table": "procedure", "code": "ZPRC-001", "name": "p"}], hits3, None)
-    assert run(d.items(turn3)).codes == ["ZZ-BTX-B", "ZZ-BTX-A"]  # 칸 안 합집합 · 이름 일치 진료항목 먼저(§5-1 ⑤)
-
-
 def test_intersection_and_one_call_per_args():
     d, h = det()
     r = run(d.items({"concern": [v("concern", "ZZC-A")], "site": [v("site", "ZS-072")]}))
@@ -348,34 +335,6 @@ async def toy(conds: dict) -> list[str]:
     return [str(x) for x in sorted(set.intersection(*sets))] if sets else []
 
 
-def T(*vals: dict) -> tuple[dict, list[str]]:
-    return tp.turn_conditions(list(vals), [], None)
-
-
-def step(topics, active, vals, text, n, llm=None, wd=None):
-    turn, order = T(*vals)
-    return run(tp.decide(topics, active, turn, order, utterance=text, n=n, llm=llm, withdrawn=wd or [], count=toy))
-
-
-def test_cd4_withdraw_recounts():
-    d1 = step([], None, [V("S-JAW"), V("C-WRK")], "턱 주름", 1)
-    turn, order = tp.turn_conditions([], [], None)
-    d2 = run(
-        tp.decide(
-            d1.topics,
-            d1.active,
-            turn,
-            order,
-            utterance="턱은 빼 주세요",
-            n=2,
-            llm=None,
-            withdrawn=["site:S-JAW"],
-            count=toy,
-        )
-    )
-    assert not d2.topics[0]["conditions"]["site"] and len(d2.topics[0]["items"]) == 21  # E14
-
-
 # ---------- 한 턴 끝까지(가짜 CLI · 가짜 허브) ----------
 
 EXTRA_ENTRY = [
@@ -404,95 +363,53 @@ EXTRA_ENTRY = [
 
 
 def understand_out(targets, topic=None, country=None) -> str:
-    raw = json.dumps(
-        {
-            "targets": [{"table": t, "code": c, "sure": True} for t, c in targets],
-            "kind": "new",
-            "sites": [],
-            "withdraw": [],
-            "kinds": [],
-            "out": False,
-            "country": country,
-            "topic": topic,
-        },
-        ensure_ascii=False,
-    )
-    return json.dumps(
-        {
-            "type": "result",
-            "subtype": "success",
-            "is_error": False,
-            "result": raw,
-            "duration_api_ms": 900,
-            "usage": {"input_tokens": 3, "output_tokens": 20},
-            "modelUsage": {"claude-test": {}},
-        },
-        ensure_ascii=False,
-    )
+    """SPEC-013 §1-2 꼴(`tests.v04_fixture.out`) — `topic` 은 옛 칸(쓰지 않음)."""
+    from tests.v04_fixture import out
+
+    return out(list(targets), country=country)
 
 
-def test_turns_items_event_ledger_topics_restart(tmp_path, fake_cli):
+def test_turns_items_event_from_answer_and_restart(tmp_path, fake_cli):
+    """WP-7 — 화면(`items` 조각) = 이번 답이 추천 · 말한 진료항목(답 글 이름 일치) · 후보(`items.codes`)는 블록 입력 ·
+    답이 진료항목을 말하지 않으면 화면 그대로 · 재시작 복원(`consult.screen`)."""
+    from tests.v04_fixture import set_answer
+
     hub = state_hub()
     hub.routes["resolve"] = list_route(entry_rows() + EXTRA_ENTRY)
-    hub.routes.update({"concern_candidates": hub.routes["concern_candidates"]})
     r = Run(tmp_path, fake_cli, hub=hub)
     try:
         (fake_cli[1] / "understand.json").write_text(understand_out([("procedure", "ZPRC-001")]), encoding="utf-8")
+        set_answer(fake_cli[1], "가짜 턱 보톡스 A 를 권해 드려요.")
         row, kinds, body = r.turn("가짜보톡스시술 궁금해요")
+        assert row["items"]["codes"] == ["ZZ-BTX-A", "ZZ-BTX-B"]  # 후보(3차 블록)
         assert "items" in kinds and kinds.index("items") < kinds.index("done")
-        assert row["items"]["codes"] == ["ZZ-BTX-A", "ZZ-BTX-B"]
-        assert row["consult"]["active_topic"] == "t1" and row["consult"]["topic"]["by"] == "first"
-        assert row["consult"]["conditions"]["procedure"][0]["code"] == "ZPRC-001"
-        assert row["consult"]["understand"]["parsed"]["topic"] is None
-        (fake_cli[1] / "understand.json").write_text(
-            understand_out([("procedure", "ZPRC-010")], topic={"move": "new", "to": None}), encoding="utf-8"
-        )
-        row2, kinds2, body2 = r.turn(
-            "가짜리프팅시술도 궁금"
-        )  # 11-23 — 시술은 고르기 묶음: 같은 주제 안 교체(새 주제 아님)
-        c = row2["consult"]
-        assert c["active_topic"] == "t1" and [t["id"] for t in c["topics"]] == ["t1"]
-        assert c["topic"]["llm_move"] == "new" and c["topic"]["move"] == "deepen" and c["topic"]["llm_agree"] is False
-        procs = [v["code"] for v in c["topics"][0]["conditions"]["procedure"]]
-        assert c["topic"]["conflict"] == [] and procs[0] == "ZPRC-010" and "ZPRC-001" not in procs  # 보톡스 시술 교체됨
-        assert row2["items"]["codes"] == ["ZZ-LIFT"]
-        assert body2.count('<details class="cs-topic"') == 1  # 테스트 고침 E — 주제 하나여도 머리(교체라 앞 주제 0)
-        msg_u = [x for x in r.log.read_text(encoding="utf-8").splitlines() if "--no-session-persistence" in x]
-        assert msg_u  # 이해 호출이 돌았다
+        assert row["consult"]["screen"] == {"codes": ["ZZ-BTX-A"], "sites": ["ZS-072"], "from": "answer"}
+        set_answer(fake_cli[1], "더 궁금한 점이 있으세요?")  # 진료항목 이름 0 → 화면 그대로
+        row2, kinds2, _ = r.turn("고마워요")
+        assert "items" not in kinds2 and row2["consult"]["screen"] is None
         page = r.c.get(f"/c/{r.cid}").text
-        assert page.count('<details class="cs-topic"') == 1 and 'data-code="ZZ-LIFT"' in page  # 하나여도 머리(고침 E)
+        assert 'data-code="ZZ-BTX-A"' in page and 'data-code="ZZ-BTX-B"' not in page
     finally:
         r.close()
-    app2 = create_app(r.s)  # 재시작 — 마지막 맺는 줄의 topics · active_topic 으로 세운다(TP10)
-    page2 = TestClient(app2).get(f"/c/{r.cid}").text
-    assert 'data-code="ZZ-LIFT"' in page2 and 'data-code="ZZ-BTX-A"' not in page2  # 재시작 — 교체된 주제 그대로
+    page2 = TestClient(create_app(r.s)).get(f"/c/{r.cid}").text  # 재시작 — 마지막 `consult.screen`
+    assert 'data-code="ZZ-BTX-A"' in page2 and 'data-code="ZZ-BTX-B"' not in page2
 
 
-def test_turn_message_has_topic_block(tmp_path, fake_cli):
+def test_turn_message_has_memo_block_not_topics(tmp_path, fake_cli):
+    """WP-5 — 둘째 턴 1차 입력 = 앞 메모(세 칸 이름) · 주제 블록 · 코드 0."""
     hub = state_hub()
     hub.routes["resolve"] = list_route(entry_rows() + EXTRA_ENTRY)
     r = Run(tmp_path, fake_cli, hub=hub)
     try:
         (fake_cli[1] / "understand.json").write_text(understand_out([("procedure", "ZPRC-001")]), encoding="utf-8")
         r.turn("가짜보톡스시술")
-        r.turn("가짜보톡스시술 또")
-        log = [json.loads(x) for x in r.log.read_text(encoding="utf-8").splitlines()]
-        und = [x for x in log if "--no-session-persistence" in x["argv"]]
-        assert "# 주제" not in (und[0].get("stdin") or "") and "# 주제" in (und[-1].get("stdin") or "")
-        assert "지금 주제: t1 (시술=가짜보톡스시술, 가짜 보톡스) (2)" in (und[-1].get("stdin") or "")  # 칸 묶음
+        r.turn("가격은요")
+        msgs = [json.loads(x)["stdin"] for x in r.log.read_text(encoding="utf-8").splitlines()
+                if "--no-session-persistence" in x]
+        m = msgs[-1]
+        assert "# 상담 메모" in m and "시술: procedure:ZPRC-001" in m and "# 주제" not in m
     finally:
         r.close()
-
-
-def test_d1_blocked_value_leaves_topic_so_next_turn_narrows():
-    """D1 (가) — 실물 wp3real000000001 꼴: 「볼 꺼짐 때문에 필러」(고민 볼 꺼짐 = 진료항목 0 → LS3 · 막은 칸 고민) →
-    「쥬비덤으로」 는 같은 주제 안 좁히기(막은 고민이 칸에 남아 A = 0 → 새 주제로 튀던 것을 막음)."""
-    d1 = step([], None, [V("C-BOLKK"), V("P-FIL"), V("S-BOL")], "볼 꺼짐 때문에 필러", 1)
-    assert d1.ls == "LS3" and d1.blocked["slot"] == "concern" and d1.blocked["values"] == ["C-BOLKK"]
-    assert d1.topics[0]["conditions"]["concern"] == [] and len(d1.topics[0]["items"]) == 6
-    d2 = step(d1.topics, d1.active, [V("R-JUV")], "쥬비덤으로", 2)
-    assert d2.active == "t1" and len(d2.topics) == 1 and d2.rec["move"] == "deepen" and d2.topics[0]["items"] == ["1"]
-    assert d2.rec["A"] == 1
 
 
 def test_header_names_deduped():
@@ -502,27 +419,21 @@ def test_header_names_deduped():
     assert iv.cond_names(c) == ["LDM"]  # 실물 LDM — 제품 이름 · 이름 일치가 같은 글자면 한 번
 
 
-def test_p2_2_first_turn_all_blocked_makes_no_topic():
-    U["C-NONE"], U["S-NONE"] = set(), set()
-    turn, order = tp.turn_conditions([V("C-NONE"), V("S-NONE")], [], None)
-    d = run(tp.decide([], None, turn, order, utterance="종아리 다한증", n=1, llm=None, withdrawn=[], count=toy))
-    assert d.blocked["slot"] == "all" and d.topics == [] and d.active is None
-
-
-def test_p1_1_hub_error_turn_keeps_topic_conditions_and_list(tmp_path, fake_cli):
+def test_p1_1_hub_error_turn_keeps_memo_and_list(tmp_path, fake_cli):
+    """D8 — 허브 오류는 「0 결과」 가 아니다: 그 턴은 앞 메모 · 목록 그대로(조각 없음)."""
     hub = state_hub()
     hub.routes["resolve"] = list_route(entry_rows() + EXTRA_ENTRY)
     r = Run(tmp_path, fake_cli, hub=hub)
     try:
         (fake_cli[1] / "understand.json").write_text(understand_out([("procedure", "ZPRC-001")]), encoding="utf-8")
         row1, _, _ = r.turn("가짜보톡스시술")
-        hub.routes["concern_candidates"] = lambda p: (500, {"detail": "internal: fixture"})
-        (fake_cli[1] / "understand.json").write_text(understand_out([("concern", "ZZC-1")]), encoding="utf-8")
-        row2, kinds2, _ = r.turn("가짜고민도 있어요")
+        hub.routes["scope"] = lambda p: (500, {"detail": "internal: fixture"})
+        (fake_cli[1] / "understand.json").write_text(
+            understand_out([("procedure", "ZPRC-001"), ("product", "ZPRD-010")]), encoding="utf-8")
+        row2, kinds2, _ = r.turn("가짜기기제품도 있어요")
         c1, c2 = row1["consult"], row2["consult"]
-        assert row2["items"]["hub_error"] is True and row2["items"]["errors"][0]["slot"] == "concern"
-        assert c2["topics"] == c1["topics"] and c2["active_topic"] == c1["active_topic"]  # 주제 · 조건 그대로
+        assert row2["items"]["hub_error"] is True and row2["items"]["errors"][0]["slot"] == "product"
+        assert c2["memo"] == c1["memo"] and c2["memo_flags"]["hub_error"] is True  # 메모 그대로
         assert row2["items"]["codes"] == row1["items"]["codes"] and "items" not in kinds2  # 목록 그대로(조각 없음)
-        assert not c2["topics"][0]["conditions"]["concern"] and c2["topic"]["hub_error"] is True
     finally:
         r.close()

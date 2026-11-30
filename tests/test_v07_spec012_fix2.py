@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from clinic_chat.consult import detect as dt
 from clinic_chat.consult import material as mat
 from tests.test_consult_material import _walk
-from tests.test_v07_spec012_topics import V, ha1
 
 
 def _det(sets: dict):
@@ -22,6 +21,12 @@ def _det(sets: dict):
 
     d.value_set = value_set
     return d
+
+
+
+def V(code: str, name: str | None = None, **kw) -> dict:
+    t = {"S": "site", "C": "concern", "P": "procedure", "R": "product", "E": "effect", "M": "modality"}[code[0]]
+    return {"table": t, "code": code, "name": name or code, **kw}
 
 
 def test_pick_slots_union_named_both_kept():
@@ -41,12 +46,6 @@ def test_pick_slots_product_narrows_named_procedure():
     conds = {"procedure": [{"table": "procedure", "code": "PRC-BTX", "name": "보톡스"}],
              "product": [{"table": "product", "code": "PRD-HTS", "name": "하이톡스"}]}
     assert asyncio.run(d.items(conds)).codes == ["B2"]
-
-
-def test_ha1_drops_ancestor_when_concern_site_already_stated():
-    """S10 T3 r2 · r3 — 1차가 턱 · 턱밑(고민 부위)을 다 냈어도 조상 턱을 지워 턱밑 하나(실행마다 같게)."""
-    out, rec = ha1([V("S-JAW", "턱"), V("S-JAWUNDER", "턱밑"), V("C-DOUBLE", "이중턱")])
-    assert [t["code"] for t in out if t["table"] == "site"] == ["S-JAWUNDER"] and rec["replaced"]
 
 
 def test_value_ranges_groups_differing_values():
@@ -75,14 +74,13 @@ async def test_summary_line_names_only_when_branch_has_no_procedure(tmp_path):
 
 
 def test_kos_block_force_items_resends_list_lines():
-    from tests.test_v05_llm_block import KOS, kos
-
     from clinic_chat.consult import kos_block as kb
+    from tests.test_v05_llm_block import KOS, kos
 
     k = kos()
     code = next(iter(k.item))
     base = dict(cond={}, items=[code], cart=[], cart_rec=None, viewed=[], pairs={}, pairs_capped=False, course=[], figs=[],
-                sent={"codes": {code}, "cart_sig": "", "pairs": set()}, items_max=30)
+                sent={"codes": {code}, "cart_sig": "", "pairs": set()})
     _, m0 = kb.build(k, KOS, **base)
     _, m1 = kb.build(k, KOS, **base, force_items=True)
     assert code not in m0["codes"] and code in m1["codes"] and m1["force_items"]
@@ -95,8 +93,8 @@ def test_understand_failure_keeps_previous_topic_and_list(tmp_path, fake_cli):
     from tests.state_fixture import Run, state_hub
     from tests.test_v05_detect import EXTRA_ENTRY
     from tests.test_v05_fix_a import SITE_ENTRY
-    from tests.test_v05_topic_tuple import understand_raw
     from tests.v04_fixture import entry_rows, list_route
+    from tests.v04_fixture import out as understand_raw
 
     hub = state_hub()
     hub.routes["resolve"] = list_route(entry_rows() + EXTRA_ENTRY + SITE_ENTRY)
@@ -110,7 +108,7 @@ def test_understand_failure_keeps_previous_topic_and_list(tmp_path, fake_cli):
         (fake_cli[1] / "understand.json").write_text(bad, encoding="utf-8")
         row2, _, _ = r.turn("가짜 말")
         c2 = row2["consult"]
-        assert c2["understand"]["error"] and c2["topic"].get("understand_error")
-        assert c2["active_topic"] == c1["active_topic"] and row2["items"]["codes"] == row1["items"]["codes"]
+        assert c2["understand"]["error"] and c2["memo_flags"].get("understand_error")
+        assert c2["memo"] == c1["memo"] and row2["items"]["codes"] == row1["items"]["codes"]  # WP-5 — 앞 메모 그대로
     finally:
         r.close() if hasattr(r, "close") else None

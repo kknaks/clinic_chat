@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +12,7 @@ from clinic_chat.consult.prompt import load
 from clinic_chat.consult.tail import split_close, split_tail
 from clinic_chat.walk.calls import Call, Entry
 from tests.conftest import stream
-from tests.state_fixture import Run, jev
+from tests.state_fixture import Run
 from tests.v04_fixture import out, set_map
 
 # 0.4(검수 C-3) — 켠 턴의 입구 = 가짜 이해 출력(이번 말 낱말 → 출력 · 기대값은 그대로 — QS5 · CP5)
@@ -136,48 +135,6 @@ def test_s6_t11_split_close():
 def _answer(fake_cli, close_line: str | None):
     tail = "1: 1\n" + (close_line + "\n" if close_line else "")
     (fake_cli[1] / "answer.jsonl").write_text(stream("짧은 답\n어떠세요?\n" + TAIL_MARK + "\n" + tail), encoding="utf-8")
-
-
-def test_s6_t11_said_recorded_and_ask_not_counted_when_zero(tmp_path, fake_cli):
-    r = _run(tmp_path, fake_cli, noul=jev({"가짜제품": 0.9}, kinds={"overview": 0.9}))
-    try:
-        _answer(fake_cli, "close: 0")
-        row1, _, body = r.turn("가짜제품 받고 싶어요")
-        c = row1["consult"]
-        assert c["close"]["by"] == "ask" and c["close"]["said"] == 0
-        assert c["after"]["asked"] == [] and not any(d["op"] == "asked" and d["why"] != "answered"
-                                                     for d in c["diff"])  # W-8 — 준 횟수 · 걸린 선택지에 없다
-        assert "close: 0" not in body and "close:" not in row1["answer"]  # 화면 · 본문에 꼬리 글자 0
-        assert row1["answer_lines"] == [{"answer_line": 1, "rows": [1]}]
-        _answer(fake_cli, "close: 2")
-        row2, _, _ = r.turn("가짜제품 또 알려줘")
-        assert row2["consult"]["close"]["said"] == 2
-        assert len(row2["consult"]["after"]["asked"]) == (1 if row2["consult"]["close"]["by"] == "ask" else 0)
-    finally:
-        r.close()
-
-
-def test_s6_t11_no_close_line_is_null_and_counted(tmp_path, fake_cli):
-    r = _run(tmp_path, fake_cli, noul=jev({"가짜제품": 0.9}, kinds={"overview": 0.9}))
-    try:
-        _answer(fake_cli, None)
-        row, _, _ = r.turn("가짜제품 받고 싶어요")
-        assert row["consult"]["close"]["by"] == "ask" and row["consult"]["close"]["said"] is None
-        assert len(row["consult"]["after"]["asked"]) == 1  # null 은 센다(지금 동작)
-    finally:
-        r.close()
-
-
-def test_s6_t10_turn_message_has_close_block(tmp_path, fake_cli):
-    r = _run(tmp_path, fake_cli, noul=jev({"가짜제품": 0.9}, kinds={"overview": 0.9}))
-    try:
-        row, _, _ = r.turn("가짜제품 받고 싶어요")
-        msg = row["llm_user_message"]
-        blk = json.loads(msg.split("### 끝맺음\n", 1)[1].split("\n", 1)[0])
-        assert blk["by"] == "ask" and blk["ask"]["options"] and "ZZC-" not in json.dumps(blk, ensure_ascii=False)
-    finally:
-        r.close()
-
 
 def test_s6_t23_close_py_no_hangul():
     body = re.sub(r'(?s)""".*?"""', "", (ROOT / "clinic_chat" / "consult" / "close.py").read_text(encoding="utf-8"))

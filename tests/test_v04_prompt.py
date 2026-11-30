@@ -26,15 +26,15 @@ def _p(d):
 
 def test_s8_t20_pick_loaded_and_ready():
     p = load(PROMPT)
-    assert p.pick["version"] == "0.6.0-draft" and p.state_ready and len(p.pick["rules"]) >= 1  # 0.5 N1 · TP13
+    assert p.pick["version"] == "1.1.0-draft" and p.state_ready and len(p.pick["rules"]) >= 1  # 0.5 N1 · TP13
     assert set(p.pick["marks"]) == {"failed", "same_list", "none"}
-    assert {"history", "object", "utterance"} <= set(p.pick["headers"])
+    assert {"history", "utterance"} <= set(p.pick["headers"]) and "object" not in p.pick["headers"]  # SPEC-013 §1-1
     assert p.draft == p.version.endswith("-draft")  # draft = 최상위 version 만
 
 
 @pytest.mark.parametrize("breaker", [
     lambda d: d.pop("pick"), lambda d: d["pick"].update(rules=[]), lambda d: d["pick"]["rules"].append(" "),
-    lambda d: d["pick"]["headers"].pop("object"), lambda d: d["pick"]["marks"].update(failed=""),
+    lambda d: d["pick"]["headers"].pop("history"), lambda d: d["pick"]["marks"].update(failed=""),
     lambda d: d["pick"].update(version=""),
 ])
 def test_s8_t20_pick_missing_or_blank_not_ready(breaker):

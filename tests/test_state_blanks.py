@@ -9,12 +9,10 @@ from pathlib import Path
 
 from clinic_chat.consult import blanks
 from clinic_chat.consult import plan as plan_mod
-from clinic_chat.consult import state as st
 from clinic_chat.consult.prompt import STATE_SECTION_IDS, load, parse
-from tests.state_fixture import INDICATION, Run
-from tests.test_state_object import apply
+from tests.state_fixture import Run
 from tests.test_v03_fixes import _old_rows, _w
-from tests.v04_fixture import set_out
+from tests.v04_fixture import view
 
 PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "consult.json"
 SYSTEM_0_1_SHA = "b3fa8e2080077c3dc42cc053b5a84779c22d6c730b42267e11dec0f2be577440"  # 0.1(+ 수정 1) 보관본의 끈 시스템 글
@@ -25,31 +23,30 @@ def opt(code):
 
 
 def pick(bl, obj, turn, **kw):
-    base = {"new_nodes": set(), "new_guess": set(), "prev_ask": None, "end_state": "근거 충족", "kinds_read": [],
+    base = {"new_nodes": set(), "prev_ask": None, "end_state": "근거 충족", "kinds_read": [],
             "ask_max": 2}
     base.update(kw)
     return blanks.pick(bl, obj, turn, **base)
 
 
 def obj_with(*targets, turn=1):
-    o = st.empty()
-    apply(o, list(targets), turn)
-    return o
+    """SPEC-013 — 주제 보기(옛 객체 자리 · 급 없음)."""
+    return view(list(targets), turn)
 
 
 def test_s5_t9_deterministic_new_item_first_and_limits():
-    o = obj_with(("product", "ZZR-1"), ("site", "ZZS-1", False))
+    o = obj_with(("product", "ZZR-1"), ("site", "ZZS-1"))
     p = plan_mod.Plan(options={"product:ZZR-1": [opt("C1"), opt("C2")]})
     bl = blanks.count(o, p, False)
-    assert {b["bk"] for b in bl} == {"BK2", "BK5"}
-    a1 = pick(bl, o, 1, new_nodes={"product:ZZR-1", "site:ZZS-1"}, new_guess={"site:ZZS-1"})
-    a2 = pick(copy.deepcopy(bl), copy.deepcopy(o), 1, new_nodes={"product:ZZR-1", "site:ZZS-1"}, new_guess={"site:ZZS-1"})
+    assert {b["bk"] for b in bl} == {"BK2"}  # SPEC-013 — BK5(급 guess) 지움
+    a1 = pick(bl, o, 1, new_nodes={"product:ZZR-1", "site:ZZS-1"})
+    a2 = pick(copy.deepcopy(bl), copy.deepcopy(o), 1, new_nodes={"product:ZZR-1", "site:ZZS-1"})
     assert a1 == a2 and a1[0]["slot"] == "concern" and a1[0]["why"] == "NQ2-1"  # 같은 장부 → 같은 ask · 새 항목 먼저
     for turn in (1, 2):
         blanks.record(o, a1[0], turn)
     bl3 = blanks.count(o, p, False)
     a3, why = pick(bl3, o, 3)
-    assert a3["bk"] == "BK5"  # 같은 빈 칸 세 번째는 안 준다(NQ4 — 두 번까지)
+    assert a3 is None and why == "NQ4"  # 같은 빈 칸 세 번째는 안 준다(NQ4 — 두 번까지)
 
 
 def test_nq5_nq6_nq7_nq9():
@@ -84,23 +81,8 @@ def test_w1_site_only_blank_and_not_with_focus():
     assert a["slot"] == "concern" and a["about"] == "site:ZZS-1" and a["bk"] == "BK2s"
     a2, why = pick(blanks.count(o, p, False), o, 2, prev_ask={"answered": False}, qy7_new=True)
     assert a2 is not None and why != "NQ5"  # BQ4 — QY7 이 선 new 턴은 NQ5 를 걸지 않는다
-    apply(o, [("concern", "ZZC-1")], 2)
+    o = obj_with(("site", "ZZS-1"), ("concern", "ZZC-1"), turn=2)
     assert not [b for b in blanks.count(o, p, True) if b["bk"] == "BK2s"]
-
-
-def test_s5_t10_options_are_hub_rows_and_llm_gets_names(tmp_path, fake_cli):
-    r = Run(tmp_path, fake_cli)
-    set_out(fake_cli[1], [("product", "ZZR-1")], kinds=["overview"])
-    row, _, _ = r.turn("가짜제품 받고 싶어요")
-    codes = {x["concern_code"] for x in INDICATION["product:ZZR-1"]}
-    assert row["consult"]["ask"]["options"] and {o["code"] for o in row["consult"]["ask"]["options"]} <= codes
-    j = json.loads(row["llm_user_message"].split("\n")[1])
-    assert j["ask"]["slot"] == "concern" and all(set(o) <= {"name", "holder", "n"} for o in j["ask"]["options"])  # 0.3 달리 받음 ④ — layer → holder
-    assert "ZZC-" not in row["llm_user_message"]  # NQ8 — 코드는 장부에만
-    ns = [o["n"] for o in j["ask"]["options"]]
-    assert ns and all(any(x["n"] == n and x.get("rule") == "QY3" for x in row["material"]["new_lines"]) for n in ns)
-    r.close()
-
 
 def test_s5_t19_system_texts_and_loader(tmp_path, fake_cli):
     p = load(PROMPT)

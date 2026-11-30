@@ -144,7 +144,7 @@ def test_s6_t29_panel_on_state_event_before_done(tmp_path, fake_cli):
         assert "state" in kinds and kinds.index("state") == kinds.index("done") - 1
         block = body.split("event: state\n", 1)[1].split("\n\n", 1)[0]
         frag = html.unescape("\n".join(ln[6:] for ln in block.splitlines() if ln.startswith("data: ")))
-        for k in ("after", "diff", "blanks", "ask"):
+        for k in ("memo", "blanks", "ask"):  # WP-5 — 주제 목록 대신 상담 메모
             assert f'data-key="{k}"' in frag
             assert json.dumps(row["consult"][k], ensure_ascii=False, indent=1) in frag  # 장부 글자 그대로
         page = r.c.get(f"/c/{r.cid}").text  # 화면을 열 때는 장부의 성공 턴으로 다시 그린다
