@@ -351,15 +351,15 @@ def _no_b_on():
     return NO_B_ON
 
 
-def message_v3(prompt: ConsultPrompt, judgement: dict, close: dict, prev: dict | None, tm: TurnMaterial, question: str,
-               consult: dict) -> str:
-    """0.3 턴 메시지 — 앱 판정(JSON) · 그 안의 끝맺음 블록(· `talk` 턴은 앞 턴 블록) → 상담 상태 → 자료 → 질문."""
+def message_v3(prompt: ConsultPrompt, judgement: dict, close: dict, prev: dict | None, tm: TurnMaterial, question: str) -> str:
+    """0.3 턴 메시지 — 앱 판정(JSON) · 그 안의 끝맺음 블록(· `talk` 턴은 앞 턴 블록) → 자료 → 질문.
+    SPEC-013 §1 ⑦ — 「## 상담 상태」 블록은 지움(주제는 `kos_block` 조건 줄)."""
     h = prompt.turn_headers
     head = h["judgement"] + "\n" + json.dumps(judgement, ensure_ascii=False) + "\n"
     head += h["close"] + "\n" + json.dumps(close, ensure_ascii=False) + "\n"
     if prev is not None:
         head += h["prev"] + "\n" + json.dumps(prev, ensure_ascii=False) + "\n"
-    head += "\n" + h["consult"] + "\n" + json.dumps(consult, ensure_ascii=False) + "\n\n"
+    head += "\n"
     q = h["question"] + "\n" + question + "\n"
     if tm.empty:
         return head + h["material"] + "\n" + h["empty"] + "\n\n" + q
@@ -388,16 +388,6 @@ def add_summaries(tm: TurnMaterial, rule: str, same: dict, rows: list[tuple[str,
         tm.summary_groups.append({"group": k, "summary": True, "same": same, "marks": {},
                                   "lines": [x["n"] for x in lines], "rows": lines})
     return ns
-
-
-def consult_view(obj: dict) -> dict:
-    """0.2 「상담 상태」 블록 — 이름 · 상태만(코드 · id 0 · SPEC-005 §6-3)."""
-    f = obj.get("focus")
-    return {"concerns": [{"name": x["name"], "state": x["state"], "focus": x["code"] == f} for x in obj["concerns"]],
-            "subjects": [{"name": x["name"], "table": x["table"], "state": x["state"]} for x in obj["subjects"]],
-            "sites": [{"name": x["name"], "state": x["state"]} for x in obj["sites"]],
-            "wishes": [({"name": x["name"]} if x.get("table") else {"kind": x["kind"]}) | {"state": x["state"]}
-                       for x in obj["wishes"]]}
 
 
 def message(prompt: ConsultPrompt, judgement: dict, tm: TurnMaterial, question: str, consult: dict | None = None) -> str:
@@ -429,6 +419,101 @@ def _gsize(g: dict) -> int:
 
 def shrink(tm: TurnMaterial, fits) -> dict:
     """테스트 고침 E(사용자 11-23 「큰 재료 답 실패」) — 입력 한도를 넘으면 재료를 줄여서라도 답한다(옛 FT5 「중단」 대체).
+    가장 큰 묶음(바이트)의 행을 앞쪽 절반만 남기기를 `fits(tm)` 가 참일 때까지 되풀이한다(행 차례 = 허브 응답 차례 그대로 ·
+    줄 번호는 남은 행 것 그대로). 행이 하나 남은 묶음은 통째로 뺀다. 뺀 줄 번호는 `new_lines` 에서도 지운다(장부 · 다음 턴 덧붙이기와
+    맞게). → `{rounds, dropped_rows, dropped_groups, by_table{table: [전, 후]}}`.
+
+    SPEC-013 WP-4 2 회차(성능 · 결과 같음): 옛 꼴은 단계마다 모든 묶음 크기(`_gsize`)와 메시지 전체(`fits`)를 다시 지어 재료가 크면
+    (실물 396 묶음 · 4,987 행) 단계 수 × 재료 크기로 멈췄다. 단계 차례는 `fits` 와 무관하다(가장 큰 묶음 · 결정론) — 그래서 단계를
+    한 번 미리 짓고(바뀐 묶음 크기만 다시 셈), `fits` 가 처음 참이 되는 단계 수를 두 배 늘리기 + 이분으로 찾는다. 재료가 줄면 메시지도
+    줄어 `fits` 는 한 번 참이면 계속 참이다(단조). 고른 단계 · 남는 행 · 기록은 옛 꼴(`_shrink_old`)과 같다(시험)."""
+    rec: dict = {"rounds": 0, "dropped_rows": 0, "dropped_groups": 0, "by_table": {}}
+    if fits(tm):
+        return rec
+    pools = [tm.groups, tm.summary_groups]
+    order = [(pi, g) for pi, pool in enumerate(pools) for g in pool]  # 옛 꼴 `max` 의 같은 값 고름 차례(앞 것)
+    orig = {id(g): (list(g.get("rows") or []), g.get("lines")) for _, g in order}
+    cur = {id(g): list(orig[id(g)][0]) for _, g in order}
+    size = {id(g): _gsize(g) for _, g in order}
+    alive = {id(g) for _, g in order}
+    steps: list[tuple[int, int, int]] = []  # (묶음 id, 전 행 수, 뒤 행 수 · 0 = 통째로 뺌)
+    while True:
+        best = None
+        for _, g in order:
+            k = id(g)
+            if k in alive and cur[k] and (best is None or size[k] > size[best]):
+                best = k
+        if best is None:
+            break
+        before = len(cur[best])
+        if before <= 1:
+            alive.discard(best)
+            steps.append((best, before, 0))
+            continue
+        keep = before // 2
+        cur[best] = cur[best][:keep]
+        size[best] = len(json.dumps(cur[best], ensure_ascii=False).encode("utf-8"))
+        steps.append((best, before, keep))
+    by_id = {id(g): g for _, g in order}
+
+    def put(n: int) -> None:
+        """원래 꼴에서 앞 `n` 단계를 적용한 상태를 `tm` 에 둔다(묶음 dict 는 그대로 · 행 · 줄만 · 뺀 묶음은 풀에서 뺌)."""
+        rows = {k: list(v[0]) for k, v in orig.items()}
+        gone_g: set[int] = set()
+        for k, _, after in steps[:n]:
+            if after == 0:
+                gone_g.add(k)
+            else:
+                rows[k] = rows[k][:after]
+        for pi, pool in enumerate(pools):
+            pool[:] = [g for p2, g in order if p2 == pi and id(g) not in gone_g]
+        for k, g in by_id.items():
+            g["rows"] = rows[k]
+            if len(rows[k]) != len(orig[k][0]):
+                g["lines"] = [r.get("n") for r in rows[k]]
+            elif orig[k][1] is not None:
+                g["lines"] = orig[k][1]
+            else:
+                g.pop("lines", None)  # 앞 시도 상태가 더한 칸을 원래대로(원래 `lines` 칸 없음)
+
+    lo, hi = 0, None  # lo = 참 아님이 확인된 단계 수
+    n = 1
+    while n <= len(steps):
+        put(n)
+        if fits(tm):
+            hi = n
+            break
+        lo, n = n, n * 2
+    if hi is None:  # 끝까지 줄여도 못 맞춤(또는 단계 수가 두 배 늘리기 사이) — 옛 꼴은 묶음이 다 빌 때까지 · 이분으로 첫 참을 찾음
+        hi = len(steps)
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        put(mid)
+        if fits(tm):
+            hi = mid
+        else:
+            lo = mid
+    put(hi)
+    gone: set = set()
+    for k, before, after in steps[:hi]:
+        g = by_id[k]
+        t = str(g.get("table") or g.get("group"))
+        rec["by_table"].setdefault(t, [0, 0])
+        rec["by_table"][t][0] = max(rec["by_table"][t][0], before)
+        rec["rounds"] += 1
+        dropped = orig[k][0][after:before] if after else orig[k][0][:before]
+        gone |= {r.get("n") for r in dropped}
+        rec["dropped_rows"] += before - after
+        if after == 0:
+            rec["dropped_groups"] += 1
+        rec["by_table"][t][1] = after
+    if gone:
+        tm.new_lines = [x for x in tm.new_lines if x.get("n") not in gone]
+    return rec
+
+
+def _shrink_old(tm: TurnMaterial, fits) -> dict:
+    """옛 꼴(시험 대조용 · 쓰는 곳 없음) — 테스트 고침 E(사용자 11-23 「큰 재료 답 실패」) — 입력 한도를 넘으면 재료를 줄여서라도 답한다(옛 FT5 「중단」 대체).
     가장 큰 묶음(바이트)의 행을 앞쪽 절반만 남기기를 `fits(tm)` 가 참일 때까지 되풀이한다(행 차례 = 허브 응답 차례 그대로 ·
     줄 번호는 남은 행 것 그대로). 행이 하나 남은 묶음은 통째로 뺀다. 뺀 줄 번호는 `new_lines` 에서도 지운다(장부 · 다음 턴 덧붙이기와
     맞게). → `{rounds, dropped_rows, dropped_groups, by_table{table: [전, 후]}}`."""

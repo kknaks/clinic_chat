@@ -333,7 +333,6 @@
       return;
     }
     if (t.closest("[data-cart-toggle]")) { showDrawer(!(d && d.open)); return; }
-    if (t.closest("[data-topic-switch]")) { e.preventDefault(); return; } /* IL11 앞 주제 머리 — 펼치지 않고 POST /topic(htmx) */
     const open = t.closest("[data-opt-open]");
     if (open) {
       const box = open.closest("[data-cart-opts]")?.querySelector("[data-opt-pick]");

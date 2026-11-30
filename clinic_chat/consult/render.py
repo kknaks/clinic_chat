@@ -36,7 +36,7 @@ UI_TEXT = Path(__file__).parent / "ui_text.json"  # 0.5 — 시안 글자(SPEC-0
 
 def ui_text() -> dict[str, str]:
     return {k: v for k, v in json.loads(UI_TEXT.read_text(encoding="utf-8")).items() if not k.startswith("_")}
-STATE_KEYS = ("after", "diff", "blanks", "ask", "turn_kind", "close")  # 0.3 SV8 · SV9 — 패널에 그리는 장부 `consult.*` 칸
+STATE_KEYS = ("memo", "blanks", "ask", "turn_kind", "close")  # 0.3 SV8 · SV9 · WP-5 — 주제 목록 대신 상담 메모
 
 _MD = MarkdownIt("commonmark", {"html": False, "linkify": False, "breaks": True}).enable("table").disable("image")
 
@@ -48,19 +48,13 @@ def md(text: str | None) -> Markup:
 def state_view(row: dict, *, open_: bool = False) -> dict:
     """0.3 SV8 · SV9 — 한 턴 장부 줄 → 패널 묶음(값은 장부 글자 그대로 · 없는 칸은 안 그림 · 끈 상태 · 오류 턴은 빈 묶음)."""
     c = row.get("consult") or {}
-    ok = row.get("error") is None and c.get("after") is not None
+    ok = row.get("error") is None and c.get("understand") is not None
     fields = [(k, json.dumps(c[k], ensure_ascii=False, indent=1)) for k in STATE_KEYS if ok and k in c]
-    view = [{"code": x.get("code"), "name": x.get("name"), "state": x.get("state")}
-            for x in ((c.get("after") or {}).get("concerns") or []) if (x.get("source") or {}).get("how") == "view"]
-    if ok and view:  # 검수 W-5 — 누르기로 든 고민(`how=view`)을 손님이 말한 것과 갈라 보인다
-        fields.append(("how=view", json.dumps(view, ensure_ascii=False, indent=1)))
     if ok and c.get("viewing"):
         fields.append(("viewing", json.dumps(c["viewing"], ensure_ascii=False, indent=1)))
-    if ok and c.get("understand") is not None:  # 0.4 §6-2 — 무엇으로 읽었나 · 버렸나 · 얼마나 걸렸나(칸 이름 = 장부 키)
-        u = {k: c["understand"].get(k) for k in ("accepted", "dropped", "merged", "ms", "error")}
+    if ok:  # 0.4 §6-2 · SPEC-013 — 무엇으로 읽었나 · 버렸나 · 얼마나 걸렸나(칸 이름 = 장부 키)
+        u = {k: c["understand"].get(k) for k in ("accepted", "changed", "ms", "error")}
         fields.append(("understand", json.dumps(u, ensure_ascii=False, indent=1)))
-    if ok and c.get("site_filter") is not None:
-        fields.append(("site_filter", json.dumps(c["site_filter"], ensure_ascii=False, indent=1)))
     return {"turn": row.get("turn"), "fields": fields, "open": open_}
 
 

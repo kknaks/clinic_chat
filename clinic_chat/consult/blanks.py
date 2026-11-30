@@ -2,9 +2,9 @@
 
 - 빈 칸은 객체에서 **턴마다 센다**(저장하지 않는다 — 장부에는 그 턴의 값). 선택지는 전부 허브 응답 행의 코드다(지어내지 않는다).
   BK1 `interest` · BK2 `concern`(대상의 적응 — QY3) · BK3 `concern_narrow`(하위 고민) · BK4 `site`(하위 고민들의 고민 부위) ·
-  BK5 `confirm`(추정 하나) · 부위만 대상(검수 W-1 (가) — `focus` 가 없을 때만) = `concern` + `about` 이 부위(QY7 의 고민).
+  (BK5 `confirm` 은 SPEC-013 에서 지움 — 급 없음) · 부위만 대상(검수 W-1 (가) — `focus` 가 없을 때만) = `concern` + `about` 이 부위(QY7 의 고민).
 - 코디 W-4: BK3 · BK4 가 서면 BK1 은 그 턴 빈 칸이 아니다 · BK3 · BK4 가 함께면 선택지가 적은 쪽(같으면 BK3 — B-8).
-- 고르기(NQ2): ① 이번 턴에 새로 든 항목에 딸린 것 ② 이번 턴의 새 `guess`(BK5) ③ 앞 턴부터 남은 것 가운데 `focus` · 가장 최근
+- 고르기(NQ2): ① 이번 턴에 새로 든 항목에 딸린 것 ③ 앞 턴부터 남은 것 가운데 `focus` · 가장 최근
   대상의 것 ④ 그 밖. 같은 급이면 가장 최근 턴 · 같은 턴이면 BK 순서. 결정론(같은 장부 → 같은 `ask`).
 - 묻지 않는 경우: NQ4 같은 빈 칸(slot + about)은 `CHAT_ASK_MAX` 번까지 · NQ5 앞 턴 `ask` 에 답하지 않았으면(새 항목 무관 —
   코디 W-2) · NQ6 안전 종류를 읽은 턴 · NQ7 세 종료 상태 · NQ9 선택지 0.
@@ -12,10 +12,10 @@
 
 from __future__ import annotations
 
-from clinic_chat.consult import state as st
+from clinic_chat.consult import memo as st  # WP-5 — 메모 보기 함수
 
 SAFETY_KINDS = ("adverse", "contraindication", "avoid")  # NQ6
-BK_ORDER = ("BK2", "BK2s", "BK3", "BK4", "BK5", "BK1")
+BK_ORDER = ("BK2", "BK2s", "BK3", "BK4", "BK1")
 
 
 def _blank(bk: str, slot: str, about: str, options: list[dict], turn: int, asked_n: int) -> dict:
@@ -28,8 +28,8 @@ def _asked_n(obj: dict, slot: str, about: str) -> int:
 
 
 def _born(it: dict) -> int:
-    """그 항목이 축으로(또는 추정으로) 마지막에 든 턴."""
-    return max([h["turn"] for h in it.get("history") or []] or [0])
+    """그 항목이 든 턴(주제 보기 `turn` = 주제를 만든 턴 · 급 없음)."""
+    return int(it.get("turn") or 0)
 
 
 def count(obj: dict, plan, list_shown: bool) -> list[dict]:
@@ -61,14 +61,7 @@ def count(obj: dict, plan, list_shown: bool) -> list[dict]:
             out.append(b3 or b4)
         elif not subjects and list_shown:  # BK1(W-4 — BK3 · BK4 가 서면 그 턴 빈 칸이 아니다)
             out.append(_blank("BK1", "interest", about, [], _born(f), _asked_n(obj, "interest", about)))
-    focus_sites = {x["code"] for x in obj.get("concern_sites") or []
-                   if obj.get("focus") and obj.get("focus") in (x.get("concern_code"), x.get("asked"))}
-    for s in ("concerns", "sites", "subjects"):  # BK5
-        for x in obj[s]:
-            if s == "sites" and x.get("code") in focus_sites:  # 0.3 CS7 — focus 고민의 고민 부위면 빈 칸 아님
-                continue
-            if x.get("state") == "guess":
-                out.append(_blank("BK5", "confirm", st.node(x), [_opt(x)], _born(x), _asked_n(obj, "confirm", st.node(x))))
+    # SPEC-013 §3-3 — BK5 `confirm`(급 `guess`)은 지움: 급이 없다(애매한 것을 주제에 넣을지는 1차 몫)
     return out
 
 
@@ -77,10 +70,8 @@ def _opt(o: dict) -> dict:
             **({"holder": o["holder"]} if o.get("holder") else {})}
 
 
-def _rank(b: dict, obj: dict, turn: int, new_nodes: set[str], new_guess: set[str]) -> tuple:
-    if b["bk"] == "BK5":
-        grade = 2 if b["about"] in new_guess else 4
-    elif b["about"] in new_nodes:
+def _rank(b: dict, obj: dict, turn: int, new_nodes: set[str]) -> tuple:
+    if b["about"] in new_nodes:
         grade = 1
     else:
         f = obj.get("focus")
@@ -90,7 +81,7 @@ def _rank(b: dict, obj: dict, turn: int, new_nodes: set[str], new_guess: set[str
     return grade, -b["turn"], BK_ORDER.index(b["bk"])
 
 
-def pick(blanks: list[dict], obj: dict, turn: int, *, new_nodes: set[str], new_guess: set[str], prev_ask: dict | None,
+def pick(blanks: list[dict], obj: dict, turn: int, *, new_nodes: set[str], prev_ask: dict | None,
          end_state: str | None, kinds_read: list[str], ask_max: int,
          qy7_new: bool = False) -> tuple[dict | None, str]:
     """NQ1 · NQ2 · NQ4 ~ NQ9 → (`ask` | None, 까닭). 까닭 = NQ2 의 급(`NQ2-1` …) 또는 None 의 규칙.
@@ -107,8 +98,8 @@ def pick(blanks: list[dict], obj: dict, turn: int, *, new_nodes: set[str], new_g
     live = [b for b in live if b["slot"] == "interest" or b["options"]]  # NQ9
     if not live:
         return None, "NQ9" if blanks else "none"
-    best = min(live, key=lambda b: _rank(b, obj, turn, new_nodes, new_guess))
-    grade = _rank(best, obj, turn, new_nodes, new_guess)[0]
+    best = min(live, key=lambda b: _rank(b, obj, turn, new_nodes))
+    grade = _rank(best, obj, turn, new_nodes)[0]
     ask = {"slot": best["slot"], "about": best["about"], "options": best["options"], "why": f"NQ2-{grade}",
            "bk": best["bk"]}
     return ask, ask["why"]

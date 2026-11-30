@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 
-from clinic_chat.consult import state as st
+from clinic_chat.consult import memo as st  # WP-5 — 메모 보기 함수
 from clinic_chat.consult.plan import Reader
 from clinic_chat.walk.calls import Call
 from clinic_chat.walk.ranges import PAIR_CLASSES

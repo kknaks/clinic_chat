@@ -8,7 +8,7 @@
 - 턴 한도(CL13)는 CLI 가 답한 턴(`llm.error` 가 `null` · 띄운 턴)으로 센다(검수 N-5).
 - 키 · 홈 경로 · 세션 파일 경로 · cwd 경로를 적지 않는다(LG5) — 줄을 쓰기 전에 홈 경로를 `~` 로 바꾼다.
 - 0.2(SPEC-005 §10-1 · WORK-012 §6 · B-2): 시작 줄에 `consult_state`(대화 첫 턴의 값 — 그 대화는 끝까지 그 값) · 그 칸이
-  없는 대화(0.1 로 쓴 줄)는 끈 상태로 끝까지. 객체(`Conv.consult`)는 `error` 가 없는 맺는 줄의 `consult.after` 로만 선다(RV9).
+  없는 대화(0.1 로 쓴 줄)는 끈 상태로 끝까지. WP-5 — 상태 = 상담 메모(`consult.memo`) · 대화 기록(`Conv.record`)은 `error` 가 없는 맺는 줄의 `consult.shown` 으로만 선다(RV9).
 - 0.3(SPEC-006 FX3 · WORK-014 §6): 켠 대화의 시작 줄에 `consult_rev`(이 판 = `CONSULT_REV`) — 첫 턴에 정하고 끝까지.
   끈 대화의 시작 줄은 0.2 그대로(칸 없음). 되읽기는 첫 시작 줄에서 세운다(없으면 `None`).
 """
@@ -52,13 +52,12 @@ class Conv:
     ended: str | None = None  # broken | build_changed
     running: int | None = None  # 지금 도는 턴 번호
     consult_state: str | None = None  # 0.2 — "on" | "off"(첫 턴 시작 줄의 값 · 없으면 "off")
-    consult: dict | None = None  # 0.2 — 상담 객체(마지막 성공 줄의 `consult.after`)
+    record: dict | None = None  # SPEC-013 §3-3 — 대화 기록(마지막 성공 줄 `consult.shown` · 시너지 되풀이 막기 · 상태 아님)
     memo: dict = field(default_factory=dict)  # 0.2 — 객체 조회 응답(Call.key → Read 목록 · 메모리만 · B-10)
     consult_rev: int | None = None  # 0.3 — 켠 대화의 판(첫 시작 줄의 값 · 없으면 None)
     list_calls: list = field(default_factory=list)  # 0.4 QS4 — 마지막 리스트 ② 의 조회(메모리만 · 장부에 안 적음)
     viewed: list = field(default_factory=list)  # 0.5 MD4 — 마지막 맺는 줄 뒤에 모달로 본 진료항목(다음 턴 블록)
     cart: list = field(default_factory=list)  # 0.5 D-15 — 장바구니(마지막 `cart` 줄로 되읽음)
-    topic_override: str | None = None  # 0.5 TP10 — 마지막 맺는 줄 뒤의 `topic_switch`(머리 누름)가 덮은 지금 주제
 
     @property
     def n_started(self) -> int:
@@ -75,15 +74,19 @@ class Conv:
     def last_list(self) -> dict | None:
         return next((t["list"] for t in reversed(self.turns) if t.get("list") is not None), None)
 
-    def last_topics(self, view: bool = True) -> tuple[list[dict], str | None]:
-        """0.5 TP10 — 마지막 맺는 줄의 `consult.topics` · `active_topic`. `view` 면 그 뒤 `topic_switch`(머리 누름)가 덮는다(화면).
-        11-23 — 턴 판단(`view=False`)은 머리 누름을 쓰지 않는다: 누름은 보기만이고, 대화의 지금 주제는 마지막 턴의 주제다
-        (conv 67bb9faf 3 턴 — 머리를 눌러 본 뒤 말한 「써마지」 가 대화 주제 ② 가 아니라 누른 ① 을 깊게 했다)."""
+    def last_screen(self) -> dict | None:
+        """WP-7 · WP-8 — 마지막 성공 맺는 줄의 `consult.screen`(화면 = 답이 추천 · 말한 진료항목 · 없으면 None)."""
         for t in reversed(self.turns):
-            c = t.get("consult") or {}
-            if c.get("topics") is not None:
-                return list(c["topics"]), (self.topic_override if view else None) or c.get("active_topic")
-        return [], None
+            sh = (t.get("consult") or {}).get("screen")
+            if t.get("error") is None and isinstance(sh, dict) and sh.get("codes"):
+                return sh
+        return None
+
+    def last_memo(self) -> dict:
+        """WP-5 — 마지막 성공 맺는 줄의 `consult.memo`(상담 메모 · 없으면 빈 메모)."""
+        from clinic_chat.consult import memo as mm
+
+        return mm.last(self.turns)
 
     def last_items(self) -> dict | None:
         """0.5 — 마지막 `items` 칸(목록 진료항목 코드 — SPEC-010 §5-1 ⑦)."""
@@ -150,8 +153,6 @@ class Ledger:
                     c.chat.session_id = sid
             elif r.get("phase") == "end":
                 self._apply_end(c, r)
-            elif r.get("phase") == "topic_switch":  # 0.5 TP10 · r6 P2-3
-                c.topic_override = r.get("topic_id")
             elif r.get("phase") == "cart":  # 0.5 CT6 — 새로 고침 · 재시작 뒤에도 같은 장바구니
                 c.cart = list(r.get("cart") or [])
             elif r.get("phase") == "viewed" and r.get("code") and r["code"] not in c.viewed:  # 0.5 MD4
@@ -203,13 +204,6 @@ class Ledger:
         self._append(row)
         return row
 
-    def topic_switch(self, conv: Conv, topic_id: str) -> dict:
-        """0.5 TP3 1 · TP10 — 앞 주제 머리 누름(턴 아님) · 장부 줄 `topic_switch`."""
-        row = {"conv_id": conv.conv_id, "phase": "topic_switch", "at": now_iso(), "topic_id": topic_id}
-        self._append(row)
-        conv.topic_override = topic_id
-        return row
-
     def end(self, conv: Conv, row: dict) -> dict:
         row = {"conv_id": conv.conv_id, "phase": "end", **row}
         self._append(row)
@@ -222,8 +216,6 @@ class Ledger:
     def _apply_end(c: Conv, r: dict) -> None:
         c.turns.append(r)
         c.viewed = []  # 0.5 MD4 — 본 진료항목은 그 다음 한 턴의 블록에만
-        if (r.get("consult") or {}).get("topics") is not None:
-            c.topic_override = None  # 새 맺는 줄의 `active_topic` 이 앞 머리 누름을 덮는다
         llm = r.get("llm") or {}
         nxt = r.get("session_next") or {}
         if nxt.get("session_id"):
@@ -246,9 +238,9 @@ class Ledger:
                     c.sent_names.pop(str(ln["gid"]), None)
             if mat.get("next_n"):
                 c.next_n = mat["next_n"]
-            after = (r.get("consult") or {}).get("after")
-            if after is not None:  # RV9 — 성공 줄만
-                c.consult = after
+            shown = (r.get("consult") or {}).get("shown")
+            if shown is not None:  # RV9 — 성공 줄만
+                c.record = {"shown": shown}
         if r.get("conv_end") in END_KINDS:
             c.ended = r["conv_end"]
         if c.chat.state == "broken":

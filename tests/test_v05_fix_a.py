@@ -15,14 +15,10 @@ import copy
 import json
 import re
 
-from fastapi.testclient import TestClient
-
 from clinic_chat.consult import detect as dt
 from clinic_chat.consult import items_view as iv
 from clinic_chat.consult import kos_map as km
 from clinic_chat.consult.render import Render
-from clinic_chat.consult.server import create_app
-from clinic_chat.consult.turn import Consult
 from tests.conftest import KOS_FIXTURE
 from tests.fake_hub import FakeHub
 from tests.state_fixture import Run, state_hub
@@ -206,20 +202,6 @@ def test_concern_adds_same_procedure_scope():
 
 # ---------- 6 · 다음 턴 쌓임 ----------
 
-
-def test_add_sites_accumulates_only_kept_values():
-    m = kos()
-    d = dt.Detector(m, FakeHub({"concern_candidates": cc_route}).client(page_limit=50))
-    asyncio.run(d.items({"concern": [{"table": "concern", "code": "ZZC-NL"}]}))
-    cur = {"id": "t1", "conditions": {"concern": [{"code": "ZZC-NL"}], "site": [{"code": "ZS-072"}]}, "items": []}
-    turn = {"concern": [{"code": "ZZC-NL"}], "site": [{"code": "ZS-072"}, {"code": "ZS-057"}]}  # 입은 막힘(조건 밖)
-    assert Consult._add_sites(m, d, cur, turn) == ["ZS-072", "ZS-046"] and cur["sites"] == ["ZS-072", "ZS-046"]
-    cur["conditions"]["site"] = [{"code": "ZS-057"}]
-    assert Consult._add_sites(m, d, cur, {"site": [{"code": "ZS-057"}]}) == ["ZS-057"]
-    assert cur["sites"] == ["ZS-072", "ZS-046", "ZS-057"]  # 앞 점은 남는다
-    assert Consult._add_sites(m, d, None, turn) == []
-
-
 SITE_ENTRY = [
     {"entity_table": "site", "entity_code": "ZS-072", "entity_name": "가짜턱", "name_kind": "정식", "text": "가짜턱"},
     {"entity_table": "site", "entity_code": "ZS-057", "entity_name": "가짜입", "name_kind": "정식", "text": "가짜입"},
@@ -230,79 +212,16 @@ def two_site_turns(r, fake_cli):
     """주제 튜플(11-22) 뒤 — 1 턴 시술만(점 0) → 2 턴 부위 둘(빈 부위 칸을 채움 = 깊게 · 같은 주제)."""
     (fake_cli[1] / "understand.json").write_text(understand_out([("procedure", "ZPRC-001")]), encoding="utf-8")
     row1, _, body1 = r.turn("가짜보톡스시술")
-    (fake_cli[1] / "understand.json").write_text(
-        understand_out([("site", "ZS-072"), ("site", "ZS-057")]), encoding="utf-8"
+    (fake_cli[1] / "understand.json").write_text(  # SPEC-013 — 1차가 같은 주제에 부위를 더한 목록 전체
+        understand_out([("procedure", "ZPRC-001"), ("site", "ZS-072"), ("site", "ZS-057")]), encoding="utf-8"
     )
+    from tests.v04_fixture import set_answer
+
+    set_answer(fake_cli[1], "가짜 턱 보톡스 A 와 가짜 입꼬리 보톡스 B 를 권해 드려요.")  # WP-7 — 화면 = 답이 말한 진료항목
     row2, kinds2, body2 = r.turn("가짜턱 가짜입")
     return row1, body1, row2, kinds2, body2
 
-
-def test_turns_accumulate_dots_ledger_restart(tmp_path, fake_cli):
-    hub = state_hub()
-    hub.routes["resolve"] = list_route(entry_rows() + EXTRA_ENTRY + SITE_ENTRY)
-    r = Run(tmp_path, fake_cli, hub=hub)
-    try:
-        row1, body1, row2, kinds2, body2 = two_site_turns(r, fake_cli)
-        t1 = row1["consult"]["topics"][0]
-        assert t1["sites"] == [] and row1["items"]["sites_added"] == []
-        assert "data-site-code=" not in body1.split('id="face-marks"')[-1]  # 대화 부위 0 → 점 0(얼굴 대표점 · 전신 0)
-        c2 = row2["consult"]
-        assert c2["active_topic"] == "t1" and c2["topics"][0]["sites"] == ["ZS-072", "ZS-057"]  # 다음 턴 쌓임
-        assert row2["items"]["codes"] == ["ZZ-BTX-A", "ZZ-BTX-B"] and ">전신<" not in body2
-        assert "items" in kinds2 and 'data-site-code="ZS-057"' in body2 and 'data-site-code="ZS-072"' in body2
-        assert "data-site-filter" not in body2  # 새 턴 목록 = 선택 풂
-    finally:
-        r.close()
-    page = TestClient(create_app(r.s)).get(f"/c/{r.cid}").text  # 재시작 — 주제 `sites` 로 되살림
-    marks = page[page.index('id="face-marks"') :]
-    assert 'data-site-code="ZS-072"' in marks and 'data-site-code="ZS-057"' in marks
-
-
 # ---------- 테스트 고침 D(11-23) — 얼굴 점은 늘 다 · 점 = 필터(앞 주제 점이면 그 주제) · 정적 파일 판 표지 ----------
-
-
-def test_fixd_dots_all_topics_current_marked():
-    m = kos()
-    topics = [
-        {"id": "t1", "conditions": {}, "items": ["ZZ-BTX-A", "ZZ-LIFT"], "created_turn": 1, "sites": ["ZS-072"]},
-        {"id": "t2", "conditions": {}, "items": ["ZZ-BTX-B"], "created_turn": 2, "sites": ["ZS-057", "ZS-079"]},
-    ]
-    v = iv.topics_view(m, topics, "t2")
-    assert [(d["site_code"], d["topic"], d["current"]) for d in v["dots"]] == [
-        ("ZS-072", "t1", False),
-        ("ZS-057", "t2", True),
-    ]  # 앞 주제 점도 뜸 · 지금 주제 점만 강조
-    assert [(b["site_code"], b["current"]) for b in v["body"]] == [("ZS-079", True)]
-    out = Render().items(v, "cid")
-    assert 'class="cs-dot cs-dot--other" data-site-code="ZS-072" data-topic="t1"' in out
-    assert 'class="cs-dot" data-site-code="ZS-057" data-topic="t2"' in out
-    assert iv.site_owner(topics, "t2", "ZS-072") == "t1" and iv.site_owner(topics, "t2", "ZS-057") == "t2"
-    assert iv.site_owner(topics, "t2", "ZS-999") is None
-
-
-def test_fixd_prev_topic_dot_filters_that_topic_no_ledger(tmp_path, fake_cli):
-    hub = state_hub()
-    hub.routes["resolve"] = list_route(entry_rows() + EXTRA_ENTRY + SITE_ENTRY)
-    r = Run(tmp_path, fake_cli, hub=hub)
-    try:
-        for text, tg in (("가짜턱", [("site", "ZS-072")]), ("가짜입", [("site", "ZS-057")])):
-            (fake_cli[1] / "understand.json").write_text(understand_out(tg), encoding="utf-8")
-            row, kinds, body = r.turn(text)
-        assert row["consult"]["active_topic"] == "t2"
-        marks = body[body.index('id="face-marks"') :]
-        assert 'data-site-code="ZS-072"' in marks and 'data-site-code="ZS-057"' in marks  # 주제 바뀜에도 점 둘 다
-        n_rows = len((tmp_path / "chat" / "turns.jsonl").read_text(encoding="utf-8").splitlines())
-        out = r.c.get(f"/c/{r.cid}/items?site=ZS-072").text  # 앞 주제(t1) 점 누름
-        assert re.search(r'data-topic-id="t1" data-topic-current open', out)  # 그 주제 조건 목록
-        assert 'data-code="ZZ-BTX-A"' in out and 'data-code="ZZ-BTX-B"' not in out
-        mk = out[out.index('id="face-marks"') :]
-        assert 'data-ring-for="ZS-072"' in mk and 'data-site-code="ZS-057"' in mk  # 누른 점 웨이브 · 다른 점 그대로
-        assert len((tmp_path / "chat" / "turns.jsonl").read_text(encoding="utf-8").splitlines()) == n_rows  # 장부 0
-        back = r.c.get(f"/c/{r.cid}/items").text  # 같은 점 다시 = 전체(대화 주제)
-        assert re.search(r'data-topic-id="t2" data-topic-current open', back)
-    finally:
-        r.close()
-
 
 def test_fixd_static_assets_versioned(tmp_path, fake_cli):
     from clinic_chat.consult.render import asset

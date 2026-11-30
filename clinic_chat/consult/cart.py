@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import copy
+import re
 
 from clinic_chat.consult import price as pr
 from clinic_chat.consult.kos_map import KosMap
@@ -56,6 +57,26 @@ def apply(
         raise CartError("idx")
     del have["lines"][idx]
     return out
+
+
+def _nums(text: str) -> set[str]:
+    return set(re.findall(r"\d+", text or ""))
+
+
+def option_match(kos: KosMap, codes: list[str], option: str) -> tuple[str, tuple[str, str]] | None:
+    """WP-8 — 말로 담기의 옵션(손님 말 그대로의 회차 · 샷) → (진료항목, 옵션 줄) | None. 데이터 맞춤만: 말의 숫자가 전부
+    그 진료항목 단위(`kos_unit`) · single 옵션 제목 · `count` 의 숫자에 들면 맞음(진료항목 차례 · `option_refs` 차례 첫 것).
+    같은 이름 진료항목이 여럿(울쎄라피 프라임 100 · 300샷)이면 이 맞춤으로 고른다."""
+    want = _nums(option)
+    if not want:
+        return None
+    for c in codes:
+        unit = str((kos.item.get(c) or {}).get("kos_unit") or "")
+        for k in pr.single_options(kos, c):
+            o = kos.option[k]
+            if want <= _nums(unit) | _nums(o.get("title") or "") | _nums(str(o.get("count") or "")):
+                return c, k
+    return None
 
 
 def view(kos: KosMap, cart: list[dict]) -> list[dict]:

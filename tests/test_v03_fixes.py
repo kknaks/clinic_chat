@@ -1,60 +1,16 @@
-"""0.3 WP-5 — 객체 구멍 · 옛 대화(SPEC-006 §8 FX1 ~ FX4 · CS7 · S6-T12 · T13 · T21 · B-5)."""
+"""0.3 WP-5 — 옛 대화(SPEC-006 §8 FX3 · FX4 · S6-T21 · B-5). SPEC-013 — 객체 급(guess · BK5 · follow) 시험은 지움(객체 없음)."""
 
 from __future__ import annotations
 
 import json
 
-from clinic_chat.consult import blanks
-from clinic_chat.consult import plan as plan_mod
-from clinic_chat.consult import state as st
 from clinic_chat.consult.ledger import CONSULT_REV, TURNS_FILE, Ledger, blocked
 from tests.state_fixture import Run
-from tests.test_state_object import acc, apply
 from tests.v04_fixture import set_out
-
-
-def apply_k(obj, targets, turn, kind):
-    """0.4 — 턴 종류를 준 관찰(OU4 — `follow` 대상이 객체에 있으면 급 그대로)."""
-    a = acc(targets, kind=kind, obj=obj)
-    return st.update(obj, st.observe_accepted(a, None, obj), [], turn, set())
 
 # ───── S6-T12 guess(FX1 · FX2) ─────
 
-def test_s6_t12_guess_again_as_guess_stays_guess():
-    obj = st.empty()
-    apply(obj, [("site", "ZZS-1", False)], 1)
-    diff = apply(obj, [("site", "ZZS-1", False)], 2)
-    it = st.find(obj, "site", "ZZS-1")
-    assert it["state"] == "guess" and [h["turn"] for h in it["history"]] == [1, 2]  # history +1 · state 그대로
-    assert not [d for d in diff if d["op"] == "state"] and st.axis_items(obj, "sites") == []  # 축 · 거르개 아님
-
-
-def test_s6_t12_target_option_bk5_yes_confirm():
-    obj = st.empty()  # 다시 sure 로 나옴 → confirmed(FX1)
-    apply(obj, [("site", "ZZS-1", False)], 1)
-    apply(obj, [("site", "ZZS-1")], 2)
-    assert st.find(obj, "site", "ZZS-1")["state"] == "confirmed"
-    obj = st.empty()  # BK5 답 yes — 그 선택지를 이번 말이 답함(how = option)
-    apply(obj, [("concern", "ZZC-1", False)], 1)
-    blanks.record(obj, {"slot": "confirm", "about": "concern:ZZC-1",
-                        "options": [{"table": "concern", "code": "ZZC-1", "name": "가짜고민"}]}, 1)
-    apply(obj, [("concern", "ZZC-1")], 2)
-    assert st.find(obj, "concern", "ZZC-1")["state"] == "confirmed"
-    assert st._again("said", "guess") == "confirmed" and st._again("withdrawn", "guess") == "guess"
-
-
 # ───── S6-T13 BK5 줄임(CS7) ─────
-
-def test_s6_t13_guess_site_equal_focus_concern_site_no_bk5():
-    obj = st.empty()
-    apply(obj, [("concern", "ZZC-1"), ("site", "ZZS-1", False)], 1)
-    obj["concern_sites"] = [{"table": "site", "code": "ZZS-1", "name": "가짜부위", "concern_code": "ZZC-1",
-                             "state": "derived"}]
-    bks = blanks.count(obj, plan_mod.Plan(), False)
-    assert not [b for b in bks if b["bk"] == "BK5"]
-    obj["concern_sites"][0]["concern_code"] = "ZZC-9"  # 다른 고민의 부위면 그대로 BK5
-    assert [b["about"] for b in blanks.count(obj, plan_mod.Plan(), False) if b["bk"] == "BK5"] == ["site:ZZS-1"]
-
 
 # ───── S6-T21 옛 대화(FX3 · FX4) ─────
 
@@ -119,15 +75,3 @@ def test_s6_t21_new_on_conv_has_rev_and_no_marker(tmp_path, fake_cli):
         r.close()
 
 
-def test_w3_abbr_carry_keeps_original_state():
-    """검수 W-3 ⓐ → 0.4 OU4 — 이어 물은(`follow`) 앞 대상은 객체 칸의 원래 급 그대로(history 만 +1) · 객체에 없으면 said."""
-    for first, want in (False, "guess"), (True, "said"):
-        obj = st.empty()
-        apply(obj, [("modality", "ZZM-1", first)], 1)
-        diff = apply_k(obj, [("modality", "ZZM-1")], 2, "follow")
-        it = st.find(obj, "modality", "ZZM-1")
-        assert it["state"] == want and [h["turn"] for h in it["history"]] == [1, 2], first
-        assert not [d for d in diff if d["op"] == "state"]
-    obj = st.empty()
-    apply_k(obj, [("modality", "ZZM-1")], 1, "follow")
-    assert st.find(obj, "modality", "ZZM-1")["state"] == "said"

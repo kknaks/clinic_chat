@@ -28,7 +28,7 @@ class EL:
 
 
 def acc(targets, kinds, out=False):
-    return SimpleNamespace(targets=[{"table": t, "code": c, "name": EL().name(t, c), "sure": True} for t, c in targets],
+    return SimpleNamespace(targets=[{"table": t, "code": c, "name": EL().name(t, c)} for t, c in targets],
                            kinds=kinds, out=out)
 
 

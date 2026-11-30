@@ -18,7 +18,6 @@ import statistics
 
 from clinic_chat.consult import entry_list as el_mod
 from clinic_chat.consult import prompt as prompt_mod
-from clinic_chat.consult import state as cst
 from clinic_chat.consult import understand as und
 from clinic_chat.consult.understand import THINKING_OFF_ENV
 from clinic_chat.llm.cli import OFF_SETTINGS
@@ -96,7 +95,7 @@ async def e80(conv_file: str, n: int, mode: str, out: str | None) -> dict:
     rows = []
     s2 = s.model_copy(update={"chat_pick_thinking": "on"})  # thinking 인자 없는 바탕 — 후보 꼴은 아래에서 더한다
     for t in turns:
-        msg = und.turn_message([], cst.empty(), t["text"], pick, s2, el)
+        msg = und.turn_message([], t["text"], pick, s2, el)
         r = await und.call(s2, system, msg, argv=mode_args(und.args(s2, system), mode), child=mode_env(mode))
         rows.append({"conv": t["conv"], "mode": mode, "ms": r.ms, "api_ms": r.api_ms, "usage": r.usage,
                      "models": r.models, "error": r.error, "out_chars": len(r.output_raw)})

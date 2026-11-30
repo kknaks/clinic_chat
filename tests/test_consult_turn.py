@@ -80,18 +80,17 @@ def rows(tmp_path, phase="end"):
 def test_t6_order_t7_tail_hidden_and_ledger(tmp_path, fake_cli):
     app, c, fj, log = make(tmp_path, fake_cli)
     cid = new_conv(c)
-    frag, body, kinds = turn(c, cid, "가짜고민 시술", 1)
+    frag, body, kinds = turn(c, cid, "가짜시술 궁금해요", 1)  # WP-5 — 메모 시술(고민 칸 없음)
     assert 'sse-connect="/c/' in frag
     first_delta = kinds.index("delta")
-    assert kinds.index("list") < kinds.index("sites") < first_delta and kinds[-2:] == ["done", "close"]
+    assert "list" not in kinds and first_delta and kinds[-2:] == ["done", "close"]  # WP-7 — 답 앞 리스트 없음
     for block in body.strip().split("\n\n"):
         assert "".join(ln[6:] for ln in block.splitlines() if ln.startswith("data: ")).strip()  # 글자 > 0
     assert TAIL_MARK not in body and "1: 1" not in body and "&lt;b&gt;" in body  # T7 · T8
     end = rows(tmp_path)[0]
     assert end["answer_lines"] == [{"answer_line": 1, "rows": [1]}] and TAIL_MARK in end["answer_raw"]
-    assert TAIL_MARK not in end["answer"] and end["list"]["concerns"][0]["concern_code"] == "ZZC-1"
-    assert end["sites"] == {"dots": [], "labels": []}  # 허브 부위 칸 없음 → 빈 꼴(점 0 · 오류 0)
-    assert end["timing"]["first_list_ms"] <= end["timing"]["ttft_ms"] <= end["timing"]["total_ms"]
+    assert TAIL_MARK not in end["answer"] and end["list"] is None
+    assert end["timing"]["first_list_ms"] is None and end["timing"]["ttft_ms"] <= end["timing"]["total_ms"]  # WP-7 — 답이 진료항목을 말하지 않음
     assert set(end["timing"]["parts"]) >= {"understand_ms", "hub_ms", "llm_ms", "material_ms"}  # 0.4 §6-1
     for k in BOLD:  # T16 — 굵은 칸 여섯
         cur = end

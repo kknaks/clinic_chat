@@ -44,7 +44,7 @@ def test_s6_t8_v3_sections_in_order_and_off_sha_unchanged():
     assert p.tail_marker in p.system_text_v3 and p.version == "0.6.0-draft"
     assert hashlib.sha256(p.system_text.encode()).hexdigest() == SYSTEM_0_1_SHA  # 끈 글 = 0.1 글자 그대로
     assert p.state_ready and set(KIND_LABEL_KEYS) <= set(p.kind_labels) and p.voice_check
-    assert set(p.turn_kind) == {"new", "talk", "follow"} and not HANGUL.search("".join(p.turn_kind.values()))
+    assert set(p.turn_kind) == {"new", "talk"} and not HANGUL.search("".join(p.turn_kind.values()))
     assert p.slots == {"mark-modality-level": "{name} 계열 시술"}  # W-10 — 정해진 문구 하나
 
 
@@ -121,7 +121,7 @@ def test_s6_t9_judgement_fields(tmp_path, fake_cli):
     assert head["close"] in msg and json.loads(msg.split(head["close"] + "\n", 1)[1].split("\n", 1)[0])["by"] \
         in ("ask", "alt", "offered", None)  # CS1 — 끝맺음이 늘 있다
     assert '"rows"' not in msg.split(head["material"])[0]  # 판정 · 끝맺음 · 상담 상태 블록에 행 수 0
-    assert head["consult"] in msg
+    assert "## 상담 상태" not in msg  # SPEC-013 §1 ⑦ — 「## 상담 상태」 블록 지움
     r.close()
 
 

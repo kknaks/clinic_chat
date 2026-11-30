@@ -28,15 +28,13 @@ def test_hd2_hd4_hd6_principles():
 def test_hd3_hd7_hd8_r16_r21():
     assert "병원 사실(명동점에 그 진료항목이 있는지)로만" in _rule("R16.")  # HD3
     assert "names_only" in _rule("R17.")  # HN2
-    assert "list_held" in _rule("R18.") and "out_pick" in _rule("R19.") and "asked_pick" in _rule("R19.")
+    # SPEC-013 §3-5 — R8 · R18 · R19 지움 · R13 = zero(values · held) 새 문장 · R12 는 excluded 문장만
+    rules = P["kos"]["rules"]
+    assert not any(r.startswith(("R8.", "R18.", "R19.")) for r in rules)
+    assert "zero" in _rule("R13.") and "held" not in _rule("R13.") and _rule("R12.").startswith("R12. excluded")
     assert "빠짐없이" in _rule("R20.")  # HD7
-    assert "axis" in _rule("R21.")  # HD8
-
-
-def test_hd5_pick_rule_unknown_procedure_out():
-    pick = " ".join(P["pick"]["rules"])
-    assert "목록 어디에도 없는 시술 이름" in pick and "되묻지 않는다" in pick
-
+    assert not any(r.startswith("R21.") for r in rules)  # WP-7 — 축 질문 지움(되물음은 3차 판단)
+    assert "name 그대로" in _rule("R26.") and "최저가" in _rule("R27.")  # WP-7 — 화면 = 답이 말한 진료항목 · 담기
 
 # 검수 P1-1 — 채점(quality/score.py 기준 10 · 11) 금지 문구를 프롬프트에 예문으로 박지 않는다(원칙만)
 SCORE_PATTERNS = (r"값이\s?(같이|둘\s?다|따로)", r"적혀\s?있", r"설명도\s?있고", r"드리기\s?어려", r"모르겠", r"새로\s?가져온",

@@ -38,35 +38,6 @@ def run(tmp_path, fake_cli, monkeypatch):
     yield r
     r.close()
 
-
-def test_s8_t8_second_turn_filter_is_this_turn_site_only(run):
-    set_out(run.route, [("concern", "ZZC-1"), ("site", "ZZS-1")], sites=["ZZS-1"], kinds=["indication"])
-    run.turn("가짜고민 가짜부위")
-    n = len(run.hub.requests)
-    set_out(run.route, [("concern", "ZZC-1"), ("site", "ZZS-2")], sites=["ZZS-2"], kinds=["indication"])
-    row, _, _ = run.turn("가짜고민 가짜부위둘")
-    assert row["consult"]["site_filter"]["sites"] == ["ZZS-2"]
-    q = [x for x in row["consult"]["queries"] if x["rule"] in ("QY1", "QY5")]
-    assert [x["request"].get("site") for x in q] == ["가짜부위둘"]  # 앞 턴 부위(가짜부위) 없음 · 조회에 건 값 = 장부 값
-    assert all(p.get("site") in (None, "가짜부위둘") for p in _cc(run.hub, n))
-
-
-def test_s8_t8_no_site_same_focus_keeps_list_and_new_focus_queries_plain(run):
-    set_out(run.route, [("concern", "ZZC-1"), ("site", "ZZS-1")], sites=["ZZS-1"], kinds=["indication"])
-    run.turn("가짜고민 가짜부위")
-    n = len(run.hub.requests)
-    set_out(run.route, [("concern", "ZZC-1")], kinds=["indication"])
-    row, kinds, _ = run.turn("가짜고민 다시요")
-    assert row["consult"]["site_filter"]["sites"] == [] and "list" not in kinds  # QS4 — 앞 리스트 그대로
-    assert all(p.get("site") != "" for p in _cc(run.hub, n))
-    assert not [x for x in row["consult"]["queries"] if x["rule"] in ("QY1", "QY5") and x["skipped"] is None
-                and x["request"].get("site") is None]  # 거르개 없는 조회로 덮어쓰지 않는다
-    set_out(run.route, [("concern", "ZZC-2")], kinds=["indication"])
-    row, kinds, _ = run.turn("가짜윗고민")
-    q = [x for x in row["consult"]["queries"] if x["rule"] == "QY1"]
-    assert [x["request"] for x in q][:1] == [{"concern_code": "ZZC-2"}]  # focus 바뀜 + 부위 없음 → 거르개 없는 하나
-
-
 def test_s8_t13_qy7_bound_concerns_first_and_index_once(run):
     set_out(run.route, [("site", "ZZS-1")], sites=["ZZS-1"])
     row, _, _ = run.turn("가짜부위요")
@@ -81,22 +52,6 @@ def test_s8_t13_qy7_bound_concerns_first_and_index_once(run):
     assert len([p for p in _cc(run.hub, n) if p.get("limit") == "1"]) == 0  # 색인은 gold_hash 마다 한 번
     b2 = [b for b in row2["consult"]["blanks"] if b["bk"] == "BK2s" and b["about"] == "site:ZZS-2"]
     assert b2 and b2[0]["options_n"] == 1  # facets 0 행이어도 묶인 고민(ZZC-4)이 나온다
-
-
-def test_s8_t13_bound_first_order(tmp_path, fake_cli, monkeypatch):
-    from tests import state_fixture as sfx
-    monkeypatch.setattr(sfx, "EXTRA_CONCEPTS", [*sfx.EXTRA_CONCEPTS, ("site", "ZZS-2", "가짜부위둘")])
-    hub = state_hub(sites=S3)
-    r = Run(tmp_path, fake_cli, hub=hub)
-    try:
-        set_out(fake_cli[1], [("site", "ZZS-1")], sites=["ZZS-1"])
-        row, _, _ = r.turn("가짜부위요")
-        ask = row["consult"]["ask"]
-        assert ask["slot"] == "concern" and ask["about"] == "site:ZZS-1"
-        assert [o["code"] for o in ask["options"]] == ["ZZC-3", "ZZC-1"]  # 묶인 고민 먼저 · 같은 고민 한 번
-    finally:
-        r.close()
-
 
 def test_s8_t16_new_repeats_target_no_site_no_requery(run):
     set_out(run.route, [("concern", "ZZC-1")], kinds=["indication"])

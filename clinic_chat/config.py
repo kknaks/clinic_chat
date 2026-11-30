@@ -84,7 +84,6 @@ class Settings(BaseSettings):
     chat_retract: Literal["on", "off"] = "on"  # RV2 거둠 Noul(켠 상태에서만 돈다)
     # 상담 0.3(SPEC-006 §10-2 · WORK-014 §6) — 켠 상태(rev 3)에서만 뜻이 있다
     chat_turn_kind: Literal["on", "off"] = "on"  # TK — off 면 모든 턴 new · 걷기는 기본 인자(0.2 호출 순서)
-    chat_talk_max: int = 3  # TT6 — 잇단 talk 한도
     chat_alt_max: int = 3  # EM3 — alt 로 주는 계열 수
     chat_voice_check: Literal["on", "off"] = "on"  # VO10 — 금지 낱말 검사(기록만)
     chat_debug_panel: Literal["on", "off"] = "off"  # SV7 — 상담 객체 패널(개발용)
@@ -108,10 +107,8 @@ class Settings(BaseSettings):
     # 그림 자리(그 아래 mechanism/ · method/) — 코디 판단 11-20(WP-4 G1): 허브 레포 assets(원리 55 · 방법 66 · 허브와 함께 배포)
     # · 옛 시드(프로시저허브-데이터-메달리온/…)는 쓰지 않음 · 폴더가 없거나 비우면 그림 칸 숨김(§8 IM2)
     chat_image_dir: str | None = "/Users/kknaks/orca/workspaces/PROCEDURE-HUB/phub-consult-demo/assets/procedure-images/images"
-    chat_kos_llm_items_max: int = 30  # LC1
     chat_rec_max: int = 2  # D-16 · 시안 스켈레톤 2
     chat_ask_list_min: int = 4  # AX1
-    chat_topic_max: int = 6  # TP11 — 목록에 보이는 주제 수(지금 + 앞 5)
 
     @property
     def has_typesafe_key(self) -> bool:

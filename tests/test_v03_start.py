@@ -15,8 +15,9 @@ def _starts(tmp_path):
 
 def test_six_settings_defaults(tmp_path):
     s = make_settings(tmp_path)
-    assert (s.chat_turn_kind, s.chat_talk_max, s.chat_alt_max, s.chat_voice_check, s.chat_debug_panel,
-            s.chat_drawer_max) == ("on", 3, 3, "on", "off", 50)
+    assert (s.chat_turn_kind, s.chat_alt_max, s.chat_voice_check, s.chat_debug_panel,
+            s.chat_drawer_max) == ("on", 3, "on", "off", 50)  # SPEC-013 — chat_talk_max 지움(#4)
+    assert not hasattr(s, "chat_talk_max")
 
 
 def test_on_conv_start_has_rev_to_the_end(tmp_path):
